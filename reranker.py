@@ -118,7 +118,7 @@ def rerank(
     )
 
     print(f"Reranker device: {get_device()}")
-    
+
 
     pairs = []
 

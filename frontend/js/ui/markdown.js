@@ -31,6 +31,13 @@ function inline(text, ctx) {
         return `${PH}C${codes.length - 1}${PH}`;
     });
 
+    // Citations. Some models (e.g. gpt-oss) wrap them in full-width brackets:
+    // "【SOURCE_1】" or "【SOURCE_1†L3-L8】" - render those as plain citations.
+    out = out.replace(/【([^】]*)】/g, (match, inner) => {
+        const nums = Array.from(inner.matchAll(/SOURCE[_ ]?(\d+)/gi), (m) => m[1]);
+        return nums.length ? nums.map((n) => citeButton(Number(n), ctx.sourceCount)).join("") : match;
+    });
+
     // Citations: grouped "[SOURCE_1, SOURCE_2]" then bare "SOURCE_3" / "[SOURCE_3]".
     out = out.replace(/\[\s*((?:SOURCE[_ ]?\d+\s*(?:,|;|&amp;|and)?\s*)+)\]/gi, (_, group) =>
         Array.from(group.matchAll(/SOURCE[_ ]?(\d+)/gi), (m) => citeButton(Number(m[1]), ctx.sourceCount)).join("")
@@ -187,6 +194,10 @@ export function renderMarkdown(src, { sourceCount = null } = {}) {
 /** Plain-text version (citations normalised) for clipboard copy. */
 export function toPlainText(src) {
     return String(src ?? "")
+        .replace(/【([^】]*)】/g, (m, inner) => {
+            const nums = Array.from(inner.matchAll(/SOURCE[_ ]?(\d+)/gi), (x) => x[1]);
+            return nums.length ? `[${nums.join(", ")}]` : m;
+        })
         .replace(/\[\s*((?:SOURCE[_ ]?\d+\s*[,;]?\s*)+)\]/gi, (_, g) => `[${g.replace(/SOURCE[_ ]?/gi, "")}]`)
         .replace(/\bSOURCE[_ ]?(\d+)\b/gi, "[$1]")
         .trim();

@@ -12,6 +12,7 @@ python-dotenv==1.2.4
 openai==1.109.1
 langchain==1.4.3
 FlagEmbedding==1.4.2
+spaces
 gradio==6.29.1
 langchain-community==0.4.2
 psycopg[binary]>=3.2,<4
