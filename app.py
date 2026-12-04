@@ -13,9 +13,7 @@ http://localhost:8000/docs
 import json
 import os
 import re
-import shutil
-from datetime import datetime
-from pathlib import Path
+import threading
 
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,6 +23,7 @@ from sqlalchemy.orm import joinedload, Session
 from upload import router as upload_router
 from generate import generate_answer
 from retrieve import get_qdrant_client
+from retrieve_bm25 import invalidate_collection_cache
 from database import (
     init_db,
     get_db,
@@ -36,7 +35,9 @@ from database import (
     add_message,
     build_chat_history,
     get_chat_session,
-    update_session_title
+    update_session_title,
+    delete_collection_records,
+    list_document_names,
 )
 
 # ==================================================
@@ -77,9 +78,22 @@ app.add_middleware(
 # STARTUP & ROUTERS
 # ==================================================
 
+def _warmup_models():
+    """Load models in the background so the first question isn't slow."""
+    try:
+        from retrieve import get_embedding_model
+        from reranker import get_reranker
+        get_embedding_model()
+        get_reranker()
+        print("Models warmed up.")
+    except Exception as e:
+        print(f"Model warmup skipped: {e}")
+
+
 @app.on_event("startup")
 def startup():
     init_db()
+    threading.Thread(target=_warmup_models, daemon=True).start()
     print("FirstRAG API Started")
 
 app.include_router(upload_router, tags=["Upload"])
@@ -128,29 +142,17 @@ def health():
 @app.post("/collections")
 def create_collection(request: CreateCollectionRequest, db: Session = Depends(get_db)):
     collection_name = sanitize_collection_name(request.name)
-    existing = db.query(Collection).filter(Collection.name == collection_name).first()
 
-    if existing:
+    if not collection_name.strip("_-"):
+        raise HTTPException(status_code=422, detail="Collection name must contain letters or numbers")
+
+    if get_collection(db, collection_name):
         raise HTTPException(status_code=409, detail="Collection already exists")
-
-    collection_dir = Path("user_uploads") / collection_name
-    upload_dir = collection_dir / "pdfs"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
-    metadata_file = collection_dir / "metadata.json"
-    with open(metadata_file, "w", encoding="utf-8") as f:
-        json.dump({
-            "collection_name": collection_name,
-            "created_at": datetime.utcnow().isoformat(),
-            "documents": [],
-            "document_count": 0,
-            "vector_count": 0,
-        }, f, indent=4)
 
     collection = Collection(
         name=collection_name,
         description=request.description,
-        chunk_dir=str(upload_dir),
+        chunk_dir="",
     )
 
     db.add(collection)
@@ -197,11 +199,10 @@ def collection_details(collection_name: str, db: Session = Depends(get_db)):
 
 @app.get("/collections/{collection_name}/stats")
 def collection_stats(collection_name: str, db: Session = Depends(get_db)):
-    collection = db.query(Collection).filter(Collection.name == collection_name).first()
+    collection = get_collection(db, collection_name)
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
 
-    # 1. Query sessions and messages from the database
     session_count = db.query(ChatSession).filter(ChatSession.collection_id == collection.id).count()
     message_count = (
         db.query(Message)
@@ -210,63 +211,41 @@ def collection_stats(collection_name: str, db: Session = Depends(get_db)):
         .count()
     )
 
-    # 2. BULLETPROOF DOCUMENT COUNT: Physically check the PDFs on the hard drive
-    document_count = 0
-    document_list = []
-    pdf_dir = Path(collection.chunk_dir)
-    
-    if pdf_dir.exists():
-        pdfs = list(pdf_dir.glob("*.pdf"))
-        document_count = len(pdfs)
-        document_list = [pdf.name for pdf in pdfs]
+    # Documents are tracked in the database (the host disk is ephemeral).
+    document_list = list_document_names(db, collection.id)
 
-    # 3. Return ALL stats (including documents list)
     return {
         "collection": collection.name,
         "description": collection.description,
-        "chunk_dir": collection.chunk_dir,
         "created_at": collection.created_at,
         "sessions": session_count,
         "messages": message_count,
-        "documents": document_count,
-        "document_list": document_list, # <--- Sending the list to the frontend!
+        "documents": len(document_list),
+        "document_list": document_list,
     }
 
 @app.delete("/collections/{collection_name}")
 def delete_collection(collection_name: str, db: Session = Depends(get_db)):
-    collection = db.query(Collection).filter(Collection.name == collection_name).first()
+    collection = get_collection(db, collection_name)
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
 
-    # 1. Safely delete Qdrant vectors
     try:
         client = get_qdrant_client()
-        client.delete_collection(collection_name)
+        if client.collection_exists(collection.name):
+            client.delete_collection(collection.name)
     except Exception as e:
         print(f"Qdrant delete warning: {e}")
 
-    # 2. Safely delete local files (ignore_errors prevents Windows file lock crashes!)
-    upload_dir = Path("user_uploads") / collection_name
-    if upload_dir.exists():
-        shutil.rmtree(upload_dir, ignore_errors=True)
-
-    # 3. Manually sweep the database to prevent SQLite lockups
-    sessions = db.query(ChatSession).filter(ChatSession.collection_id == collection.id).all()
-    for s in sessions:
-        # Delete all messages inside the session first
-        db.query(Message).filter(Message.session_id == s.id).delete()
-        # Then delete the session
-        db.delete(s)
-
-    # 4. Finally, delete the parent collection
-    db.delete(collection)
-    db.commit()
+    invalidate_collection_cache(collection.name)
+    delete_collection_records(db, collection)
 
     return {
         "success": True,
         "collection": collection_name,
         "message": "Collection and all associated data deleted successfully",
     }
+
 # ==================================================
 # SESSIONS
 # ==================================================

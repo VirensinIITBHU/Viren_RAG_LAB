@@ -14,6 +14,7 @@ Features
 ✓ Latency Profiling
 """
 
+import os
 import time
 import torch
 
@@ -36,6 +37,12 @@ DEFAULT_BATCH_SIZE = 32
 # ==================================================
 
 def get_device():
+    """CPU by default; set MODEL_DEVICE=cuda (or auto) to use a GPU."""
+    device = os.getenv("MODEL_DEVICE", "cpu")
+
+    if device != "auto":
+        return device
+
     if torch.cuda.is_available():
         return "cuda"
 

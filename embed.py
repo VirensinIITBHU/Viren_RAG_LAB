@@ -28,12 +28,9 @@ Features
 import os
 import time
 import uuid
+from collections import Counter
 
 from dotenv import load_dotenv
-
-from FlagEmbedding import (
-    FlagAutoModel,
-)
 
 from qdrant_client import (
     QdrantClient,
@@ -49,53 +46,18 @@ from ingest import (
     chunk_batches,
 )
 
+# Shared with query-time retrieval so the model is loaded only once.
+from retrieve import (
+    get_embedding_model,
+)
+
 load_dotenv()
 
 # ==================================================
 # CONFIG
 # ==================================================
 
-EMBED_MODEL = (
-    "BAAI/bge-small-en-v1.5"
-)
-
-EMBED_BATCH_SIZE = 128
-
-# ==================================================
-# SINGLETON MODEL
-# ==================================================
-
-_model = None
-
-
-def get_embedding_model():
-
-    global _model
-
-    if _model is None:
-
-        print(
-            "Loading embedding model..."
-        )
-
-        _model = (
-            FlagAutoModel
-            .from_finetuned(
-                EMBED_MODEL,
-                query_instruction_for_retrieval=
-                (
-                    "Represent this sentence "
-                    "for searching relevant passages:"
-                ),
-                use_fp16=True,
-            )
-        )
-
-        print(
-            "Embedding model loaded."
-        )
-
-    return _model
+EMBED_BATCH_SIZE = 64
 
 
 # ==================================================
@@ -118,7 +80,7 @@ def get_qdrant_client():
             api_key=os.getenv(
                 "QDRANT_API_KEY"
             ),
-            timeout= 60
+            timeout=60
         )
 
         print(
@@ -247,6 +209,7 @@ def embed_collection(
     )
 
     total_vectors = 0
+    per_document = Counter()
 
     for batch in chunk_batches(
 
@@ -334,11 +297,16 @@ def embed_collection(
             points=
             points,
 
-            wait=False,
+            wait=True,
         )
 
         total_vectors += len(
             points
+        )
+
+        per_document.update(
+            doc.metadata.get("paper_name")
+            for doc in batch
         )
 
     count = client.count(
@@ -367,6 +335,10 @@ def embed_collection(
 
         "embedding_ms":
         total_ms,
+
+        # paper_name (PDF file stem) -> number of chunks indexed
+        "per_document":
+        dict(per_document),
     }
 
 

@@ -20,6 +20,7 @@ Low Memory
 Large Corpus Ready
 """
 
+import uuid
 from pathlib import Path
 from typing import Generator
 
@@ -127,7 +128,13 @@ def stream_pages(
 
 def stream_chunks(
     pdf_directory: str,
+    id_prefix: str = None,
 ):
+
+    # IDs must be unique across uploads: hybrid fusion keys results by
+    # chunk_id, so restarting at 0 on every upload made chunks collide.
+    if id_prefix is None:
+        id_prefix = uuid.uuid4().hex[:12]
 
     chunk_id = 0
     parent_id = 0
@@ -151,7 +158,7 @@ def stream_chunks(
 
             parent.metadata[
                 "parent_id"
-            ] = current_parent_id
+            ] = f"{id_prefix}-p{current_parent_id}"
 
             parent.metadata[
                 "chunk_type"
@@ -170,13 +177,11 @@ def stream_chunks(
 
                 child.metadata[
                     "parent_id"
-                ] = (
-                    current_parent_id
-                )
+                ] = f"{id_prefix}-p{current_parent_id}"
 
                 child.metadata[
                     "chunk_id"
-                ] = chunk_id
+                ] = f"{id_prefix}-{chunk_id}"
 
                 child.metadata[
                     "chunk_type"
@@ -194,12 +199,14 @@ def stream_chunks(
 def chunk_batches(
     pdf_directory: str,
     batch_size: int = 100,
+    id_prefix: str = None,
 ):
 
     batch = []
 
     for chunk in stream_chunks(
-        pdf_directory
+        pdf_directory,
+        id_prefix=id_prefix,
     ):
 
         batch.append(chunk)

@@ -25,6 +25,10 @@ load_dotenv()
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
+# Models run on CPU by default (free Space hardware, no GPU quotas).
+# Set MODEL_DEVICE=cuda on GPU hardware.
+MODEL_DEVICE = os.getenv("MODEL_DEVICE", "cpu")
+
 _model = None
 _client = None
 
@@ -40,14 +44,16 @@ def get_embedding_model():
     if _model is None:
 
         print(
-            f"Loading embedding model: {EMBED_MODEL}"
+            f"Loading embedding model: {EMBED_MODEL} on {MODEL_DEVICE}"
         )
 
         _model = FlagAutoModel.from_finetuned(
             EMBED_MODEL,
             query_instruction_for_retrieval=
             "Represent this sentence for searching relevant passages:",
-            use_fp16=True,
+            # fp16 is only beneficial (and only supported well) on GPU.
+            use_fp16=MODEL_DEVICE.startswith("cuda"),
+            devices=MODEL_DEVICE,
         )
 
         print(
