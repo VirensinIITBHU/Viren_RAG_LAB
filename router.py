@@ -25,7 +25,7 @@ Features
 ✓ Follow-up detection
 ✓ Confidence scoring
 ✓ Latency profiling
-✓ OpenRouter support
+✓ Groq support
 ✓ FastAPI ready
 ✓ Cheap (LLM only when needed)
 """
@@ -39,8 +39,19 @@ from openai import OpenAI
 
 load_dotenv()
 
+# Router model defaults to the main generation model.
+ROUTER_MODEL = os.getenv(
+    "GROQ_ROUTER_MODEL",
+    os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+)
+
+GROQ_BASE_URL = os.getenv(
+    "GROQ_BASE_URL",
+    "https://api.groq.com/openai/v1",
+)
+
 # ==================================================
-# OPENROUTER CLIENT
+# GROQ CLIENT (OpenAI-compatible API)
 # ==================================================
 
 _client = None
@@ -52,12 +63,17 @@ def get_client():
 
     if _client is None:
 
+        api_key = os.getenv("GROQ_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "GROQ_API_KEY is not set. Add it as a secret "
+                "in the Space settings."
+            )
+
         _client = OpenAI(
-            api_key=os.getenv(
-                "OPEN_ROUTER_KEY"
-            ),
-            base_url=
-            "https://openrouter.ai/api/v1",
+            api_key=api_key,
+            base_url=GROQ_BASE_URL,
         )
 
     return _client
@@ -295,10 +311,6 @@ def llm_route(
         time.perf_counter()
     )
 
-    client = (
-        get_client()
-    )
-
     prompt = f"""
 You are a query routing classifier.
 
@@ -331,34 +343,45 @@ User:
 {query}
 """
 
-    response = (
+    try:
 
-        client.chat
-        .completions
-        .create(
+        response = (
 
-            model=
-            "openai/gpt-4o-mini",
+            get_client().chat
+            .completions
+            .create(
 
-            temperature=0,
+                model=ROUTER_MODEL,
 
-            messages=[
-                {
-                    "role": "user",
-                    "content": prompt,
-                }
-            ],
+                temperature=0,
+
+                messages=[
+                    {
+                        "role": "user",
+                        "content": prompt,
+                    }
+                ],
+            )
         )
-    )
 
-    decision = (
+        decision = (
+            (response.choices[0].message.content or "")
+            .strip()
+            .upper()
+        )
 
-        response
-        .choices[0]
-        .message.content
-        .strip()
-        .upper()
-    )
+    except Exception as e:
+
+        # Never fail the whole request because routing failed:
+        # default to retrieval, the safe choice for a RAG app.
+        print(f"LLM router failed, defaulting to RETRIEVE: {e}")
+
+        return build_response(
+            route="RETRIEVE",
+            source="FALLBACK",
+            confidence=0.0,
+            start_time=start_time,
+        )
 
     if decision not in {
         "CHAT",

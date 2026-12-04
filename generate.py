@@ -10,13 +10,14 @@ Features
 ✓ Hybrid Retrieval Support
 ✓ Follow-Up Handling
 ✓ Query Rewriting
-✓ Llama 3.3 70B
+✓ Groq LLM (configurable model)
 ✓ Frontend Configurable Retrieval
 ✓ Hallucination Guard
 ✓ FastAPI Ready
 """
 
 import os
+import time
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -33,12 +34,19 @@ load_dotenv()
 # CONFIG
 # ==================================================
 
-MODEL_NAME = (
-    "meta-llama/llama-3.3-70b-instruct"
+# Override without code changes via Space variables.
+MODEL_NAME = os.getenv(
+    "GROQ_MODEL",
+    "openai/gpt-oss-120b",
+)
+
+GROQ_BASE_URL = os.getenv(
+    "GROQ_BASE_URL",
+    "https://api.groq.com/openai/v1",
 )
 
 # ==================================================
-# OPENROUTER CLIENT
+# GROQ CLIENT (OpenAI-compatible API)
 # ==================================================
 
 _client = None
@@ -50,12 +58,17 @@ def get_client():
 
     if _client is None:
 
+        api_key = os.getenv("GROQ_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "GROQ_API_KEY is not set. Add it as a secret "
+                "in the Space settings."
+            )
+
         _client = OpenAI(
-            api_key=os.getenv(
-                "OPEN_ROUTER_KEY"
-            ),
-            base_url=
-            "https://openrouter.ai/api/v1",
+            api_key=api_key,
+            base_url=GROQ_BASE_URL,
         )
 
     return _client
@@ -340,7 +353,7 @@ Question:
 
 Answer:
 """
-
+    llm_start = time.perf_counter()
     response = (
 
         get_client()
@@ -363,6 +376,10 @@ Answer:
             ],
         )
     )
+    llm_ms = round(
+        (time.perf_counter() - llm_start) * 1000,
+        2,
+    )
 
     answer = (
         response
@@ -373,8 +390,8 @@ Answer:
     return (
         answer,
         source_mapping,
+        llm_ms,
     )
-
 
 # ==================================================
 # MAIN ENTRYPOINT
@@ -499,6 +516,8 @@ def generate_answer(
             "metrics"
         ]
     )
+
+
     print("\nRetrieved Sources:\n")
 
     for chunk_id, payload, score in retrieval_results:
@@ -512,7 +531,7 @@ def generate_answer(
     # GENERATE
     # ==========================================
 
-    answer, sources = (
+    answer, sources , llm_ms = (
         generate_rag_response(
 
             query=query,
@@ -523,6 +542,8 @@ def generate_answer(
             retrieval_results,
         )
     )
+    retrieval_metrics["llm_ms"] = llm_ms
+    retrieval_metrics["total_ms"] += llm_ms
 
     return {
 

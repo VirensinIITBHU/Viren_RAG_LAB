@@ -212,7 +212,11 @@ function renderPipeline(state) {
             "div",
             { class: "kpis" },
             kpi("End-to-end", msg.clientMs, "Measured in your browser"),
-            Number.isFinite(retrievalTotal) ? kpi("Retrieval", retrievalTotal, "Server-side hybrid search") : kpi("Routing", values.routing, r.source ? `via ${r.source}` : "")
+            Number.isFinite(retrievalTotal)
+                ? Number.isFinite(values.llm_ms)
+                    ? kpi("Server total", retrievalTotal, "Retrieval + LLM generation")
+                    : kpi("Retrieval", retrievalTotal, "Server-side hybrid search")
+                : kpi("Routing", values.routing, r.source ? `via ${r.source}` : "")
         )
     );
 
