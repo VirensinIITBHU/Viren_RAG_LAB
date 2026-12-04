@@ -1,0 +1,272 @@
+/**
+ * Application actions: the only place that talks to the API and mutates
+ * domain state. Views call these; they never call `api` directly.
+ */
+import { api } from "./api.js";
+import { store, newMessageId } from "./store.js";
+import { toast } from "./ui/toast.js";
+import { humanizeCollectionName } from "./ui/format.js";
+
+/* ------------------------------------------------------------------ */
+/* Collections                                                         */
+/* ------------------------------------------------------------------ */
+
+export async function loadCollections({ preferred } = {}) {
+    try {
+        const data = await api.listCollections();
+        const list = Array.isArray(data?.collections) ? data.collections : [];
+        store.set({ collections: list, collectionsError: null });
+
+        const { currentCollection } = store.get();
+        let target = preferred ?? currentCollection;
+        if (!list.some((c) => c.name === target)) target = list[0]?.name ?? null;
+        if (target !== currentCollection) selectCollection(target);
+        else if (target) refreshStats();
+        return list;
+    } catch (err) {
+        store.set({ collectionsError: err });
+        throw err;
+    }
+}
+
+export function selectCollection(name) {
+    const { currentCollection, pending } = store.get();
+    if (name === currentCollection) return;
+    pending?.controller.abort();
+    store.set({
+        currentCollection: name,
+        currentSessionId: null,
+        messages: [],
+        historyError: null,
+        selectedMessageId: null,
+        highlightSource: null,
+        stats: null,
+    });
+    if (name) refreshStats();
+}
+
+export async function refreshStats() {
+    const name = store.get().currentCollection;
+    if (!name) return;
+    try {
+        const stats = await api.collectionStats(name);
+        if (store.get().currentCollection === name) store.set({ stats });
+    } catch (err) {
+        if (err.status === 404) {
+            // Collection disappeared (deleted elsewhere): resync.
+            loadCollections().catch(() => {});
+        }
+    }
+}
+
+export async function createCollection(rawName, description = "") {
+    const data = await api.createCollection(rawName, description);
+    await loadCollections({ preferred: data.name });
+    toast.success("Collection created", `“${humanizeCollectionName(data.name)}” is ready for documents.`);
+    return data.name;
+}
+
+export async function deleteCollection(name) {
+    try {
+        await api.deleteCollection(name);
+        toast.success("Collection deleted", `“${humanizeCollectionName(name)}” and its chats were removed.`);
+    } catch (err) {
+        toast.error("Couldn't delete collection", err.message);
+        return;
+    }
+    if (store.get().currentCollection === name) selectCollection(null);
+    await Promise.allSettled([loadCollections(), loadSessions()]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sessions                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function loadSessions() {
+    try {
+        const data = await api.listSessions();
+        store.set({ sessions: Array.isArray(data?.sessions) ? data.sessions : [] });
+    } catch (err) {
+        if (store.get().sessions === null) store.set({ sessions: [] });
+        throw err;
+    }
+}
+
+function mapHistory(messages) {
+    return (messages || []).map((m) => ({
+        id: newMessageId(),
+        role: m.role === "user" ? "user" : "assistant",
+        content: String(m.content ?? ""),
+        sources: Array.isArray(m.sources) ? m.sources : [],
+        status: "done",
+    }));
+}
+
+export async function selectSession(id) {
+    const state = store.get();
+    if (state.currentSessionId === id && state.messages.length) return;
+
+    // Switch collection if the session belongs elsewhere (deep links).
+    const session = state.sessions?.find((s) => s.id === id);
+    if (session && session.collection_name && session.collection_name !== state.currentCollection) {
+        selectCollection(session.collection_name);
+    }
+
+    store.set({
+        currentSessionId: id,
+        messages: [],
+        historyLoading: true,
+        historyError: null,
+        selectedMessageId: null,
+        highlightSource: null,
+    });
+
+    try {
+        const data = await api.history(id);
+        if (store.get().currentSessionId !== id) return; // user moved on
+        const messages = mapHistory(data?.messages);
+        const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+        store.set({ messages, historyLoading: false, selectedMessageId: lastAssistant?.id ?? null });
+    } catch (err) {
+        if (store.get().currentSessionId !== id) return;
+        store.set({ historyLoading: false, historyError: err });
+    }
+}
+
+export function newChat() {
+    const { pending } = store.get();
+    if (pending) pending.controller.abort();
+    store.set({
+        currentSessionId: null,
+        messages: [],
+        historyError: null,
+        selectedMessageId: null,
+        highlightSource: null,
+    });
+}
+
+export async function renameSession(id, title) {
+    try {
+        await api.renameSession(id, title);
+        store.set((s) => ({ sessions: (s.sessions || []).map((x) => (x.id === id ? { ...x, title } : x)) }));
+    } catch (err) {
+        toast.error("Couldn't rename chat", err.message);
+    }
+}
+
+export async function deleteSession(id) {
+    try {
+        await api.deleteSession(id);
+    } catch (err) {
+        toast.error("Couldn't delete chat", err.message);
+        return;
+    }
+    store.set((s) => ({ sessions: (s.sessions || []).filter((x) => x.id !== id) }));
+    if (store.get().currentSessionId === id) newChat();
+    toast.success("Chat deleted");
+    refreshStats();
+}
+
+/* ------------------------------------------------------------------ */
+/* Chat                                                                */
+/* ------------------------------------------------------------------ */
+
+function appendMessage(msg) {
+    store.set((s) => ({ messages: [...s.messages, msg] }));
+}
+
+async function ensureSession() {
+    const { currentSessionId, currentCollection } = store.get();
+    if (currentSessionId) return currentSessionId;
+    const data = await api.createSession(currentCollection, "New Chat");
+    store.set({ currentSessionId: data.session_id });
+    return data.session_id;
+}
+
+/**
+ * Sends a question. When `retryOf` is given the failed assistant message is
+ * replaced instead of adding a new user message.
+ */
+export async function sendMessage(query, { retryOf } = {}) {
+    const text = String(query || "").trim();
+    const state = store.get();
+    if (!text || state.pending) return;
+
+    if (!state.currentCollection) {
+        toast.warning("No collection selected", "Create or select a collection first.");
+        return;
+    }
+
+    if (retryOf) {
+        store.set((s) => ({ messages: s.messages.filter((m) => m.id !== retryOf) }));
+    } else {
+        appendMessage({ id: newMessageId(), role: "user", content: text, status: "done" });
+    }
+
+    const controller = new AbortController();
+    const startedAt = performance.now();
+    store.set({ pending: { sessionId: state.currentSessionId, startedAt, controller } });
+
+    let sessionId = null;
+    try {
+        sessionId = await ensureSession();
+        store.set((s) => ({ pending: s.pending && { ...s.pending, sessionId } }));
+
+        const settings = { ...store.get().retrieval };
+        const data = await api.chat({ session_id: sessionId, query: text, ...settings }, { signal: controller.signal });
+        if (store.get().currentSessionId !== sessionId) return;
+
+        const msg = {
+            id: newMessageId(),
+            role: "assistant",
+            content: String(data?.answer ?? "") || "_No response was returned._",
+            status: "done",
+            sources: Array.isArray(data?.sources) ? data.sources : [],
+            route: data?.route ?? null,
+            metrics: data?.retrieval_metrics || {},
+            routing: data?.routing_metrics || {},
+            clientMs: Math.round(performance.now() - startedAt),
+            settings,
+        };
+        appendMessage(msg);
+        store.set({ selectedMessageId: msg.id, highlightSource: null });
+    } catch (err) {
+        if (sessionId !== null && store.get().currentSessionId !== sessionId) return;
+        appendMessage({
+            id: newMessageId(),
+            role: "assistant",
+            status: "error",
+            content: "",
+            query: text,
+            error: err.isAbort
+                ? "Generation stopped. The server may still finish this answer — reopen this chat later to see it."
+                : err.message,
+            aborted: Boolean(err.isAbort),
+        });
+    } finally {
+        store.set({ pending: null });
+        loadSessions().catch(() => {});
+        refreshStats();
+    }
+}
+
+export function stopGeneration() {
+    store.get().pending?.controller.abort();
+}
+
+export function retryMessage(messageId) {
+    const msg = store.get().messages.find((m) => m.id === messageId);
+    if (msg?.query) sendMessage(msg.query, { retryOf: messageId });
+}
+
+/* ------------------------------------------------------------------ */
+/* Inspector                                                           */
+/* ------------------------------------------------------------------ */
+
+export function focusSource(messageId, sourceNumber) {
+    store.set({ selectedMessageId: messageId, highlightSource: sourceNumber, activeTab: "sources" });
+}
+
+export function selectMessage(messageId, tab) {
+    store.set({ selectedMessageId: messageId, highlightSource: null, ...(tab ? { activeTab: tab } : {}) });
+}

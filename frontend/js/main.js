@@ -1,0 +1,115 @@
+/**
+ * VirenRAGLab frontend entry point.
+ */
+import { store } from "./store.js";
+import * as actions from "./actions.js";
+import { toast } from "./ui/toast.js";
+import { initShell, shell } from "./features/shell.js";
+import { initSidebar } from "./features/sidebar.js";
+import { initChat } from "./features/chat.js";
+import { initComposer, focusComposer } from "./features/composer.js";
+import { initInspector } from "./features/inspector.js";
+import { initHealth } from "./features/health.js";
+import { initRouter, parseHash } from "./features/router.js";
+import { openUploadDialog } from "./features/upload.js";
+import { openCreateCollectionDialog } from "./features/collections.js";
+
+function startNewChat() {
+    if (!store.get().currentCollection) {
+        openCreateCollectionDialog();
+        return;
+    }
+    actions.newChat();
+    shell.closeSidebar();
+    focusComposer();
+}
+
+function wireActions() {
+    document.addEventListener("click", (e) => {
+        const target = e.target.closest("[data-action]");
+        if (!target) return;
+        switch (target.dataset.action) {
+            case "new-collection":
+                openCreateCollectionDialog();
+                break;
+            case "new-chat":
+                startNewChat();
+                break;
+            case "upload":
+                openUploadDialog();
+                break;
+            default:
+        }
+    });
+}
+
+async function navigate({ collection, sessionId }) {
+    const { collections, sessions, currentCollection, currentSessionId } = store.get();
+    if (!collections) return;
+    if (collection && collection !== currentCollection && collections.some((c) => c.name === collection)) {
+        actions.selectCollection(collection);
+    }
+    if (sessionId && sessionId !== currentSessionId) {
+        const s = sessions?.find((x) => x.id === sessionId);
+        if (s) await actions.selectSession(sessionId);
+    }
+}
+
+/** Initial data load. Retries with backoff while the backend cold-starts. */
+async function boot() {
+    const route = parseHash();
+    const delays = [2000, 4000, 8000, 15000, 30000];
+
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            await actions.loadCollections({ preferred: route.collection });
+            break;
+        } catch (err) {
+            if (attempt >= delays.length) {
+                toast.error("Couldn't load your workspace", err.message);
+                return;
+            }
+            store.set({ backend: err.isNetwork || err.isTimeout || err.status >= 502 ? "waking" : store.get().backend });
+            await new Promise((r) => setTimeout(r, delays[attempt]));
+        }
+    }
+
+    try {
+        await actions.loadSessions();
+    } catch (err) {
+        toast.error("Couldn't load chats", err.message);
+    }
+    await navigate(route);
+}
+
+function initGlobalErrorHandling() {
+    let last = 0;
+    const report = (reason) => {
+        console.error(reason);
+        const now = Date.now();
+        if (now - last < 5000) return; // de-duplicate bursts
+        last = now;
+        toast.error("Unexpected error", "Something went wrong. If this keeps happening, refresh the page.");
+    };
+    window.addEventListener("error", (e) => report(e.error || e.message));
+    window.addEventListener("unhandledrejection", (e) => {
+        if (e.reason?.name === "ApiError" && e.reason.isAbort) return;
+        report(e.reason);
+    });
+}
+
+function init() {
+    initGlobalErrorHandling();
+    initShell({ onNewChat: startNewChat, onFocusComposer: focusComposer });
+    initSidebar();
+    initChat();
+    initComposer();
+    initInspector();
+    initRouter({ onNavigate: navigate });
+    wireActions();
+    initHealth();
+    boot();
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+else init();

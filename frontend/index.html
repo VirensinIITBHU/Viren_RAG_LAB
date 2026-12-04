@@ -1,393 +1,222 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>VirenRAGLab — Observable Hybrid RAG</title>
+    <meta name="description" content="Chat with your PDF collections using grounded, cited answers. Inspect dense, sparse and hybrid retrieval in real time.">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#0B0F14" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
 
-<title>VirenRAGLAB</title>
+    <meta property="og:title" content="VirenRAGLab — Observable Hybrid RAG">
+    <meta property="og:description" content="Experiment • Evaluate • Enrich. Hybrid retrieval with full pipeline observability.">
+    <meta property="og:image" content="assets/logo-192.png">
 
-<meta charset="UTF-8">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 
-<link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 
-<link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
-    rel="stylesheet">
+    <!-- Apply saved theme before first paint to avoid a flash -->
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem("vrl.theme");
+                if (!t) t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+                document.documentElement.setAttribute("data-theme", t);
+            } catch (e) { /* storage unavailable */ }
+        })();
+    </script>
 
+    <link rel="stylesheet" href="css/tokens.css">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/layout.css">
+    <link rel="stylesheet" href="css/components.css">
 
+    <!-- Runtime configuration (API base URL etc). Edit config.js per deployment. -->
+    <script src="config.js"></script>
+    <script type="module" src="js/main.js"></script>
+</head>
+<body>
+    <a class="skip-link" href="#composer-input">Skip to message input</a>
 
-<div class="app-container">
+    <!-- Icon sprite (Lucide-style, MIT) -->
+    <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+        <defs>
+            <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+            <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></symbol>
+            <symbol id="i-new-chat" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></symbol>
+            <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></symbol>
+            <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+            <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+            <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+            <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+            <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+            <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+            <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+            <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+            <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+            <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+            <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+            <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+            <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+            <symbol id="i-file" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8M10 9H8"/></symbol>
+            <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+            <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+            <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 10.7l-5.8 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9z"/><path d="M19 3v4M21 5h-4"/></symbol>
+            <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+            <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+            <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+            <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></symbol>
+            <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+            <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
+            <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
+        </defs>
+    </svg>
 
-    <!-- ================================= -->
-    <!-- SIDEBAR -->
-    <!-- ================================= -->
+    <div class="app" id="app" data-sidebar="closed" data-inspector="open">
 
-    <aside class="sidebar">
-
-        <div class="sidebar-header">
-
-            <h1 class="logo">
-                <img src="../assets/VirenRAGLabLOGO.png" alt="VirenRAGLab Logo" class="logo-img">
-                VirenRAGLab
-            </h1>
-
-            <p class="logo-subtitle">
-                Experiment,Evaluate Enrich :)
-            </p>
-
-            <button id="new-collection-btn">
-                + New Collection
-            </button>
-
-        </div>
-
-        <div class="sidebar-section">
-
-            <div class="section-title">
-                Collections
-            </div>
-
-            <div id="collection-list">
-
-                <div class="collection-item active">
-                    research_papers
-                </div>
-
-            </div>
-
-        </div>
-
-        <div class="sidebar-section">
-
-            <div class="section-title">
-                Sessions
-            </div>
-
-            <div id="session-list"></div>
-
-        </div>
-
-    </aside>
-
-    <!-- ================================= -->
-    <!-- CHAT AREA -->
-    <!-- ================================= -->
-
-    <main class="chat-area">
-
-        <div class="chat-header">
-
-            <div>
-
-                <h2>
-                    Research Papers
-                </h2>
-
-                <p>
-                    Ask questions about your documents
-                </p>
-
-            </div>
-
-            <div class="header-actions">
-
-                <button id="upload-btn">
-                    Upload PDF
+        <!-- ============ SIDEBAR ============ -->
+        <aside class="sidebar" id="sidebar" aria-label="Collections and chats">
+            <div class="sidebar__header">
+                <a class="brand" href="./" aria-label="VirenRAGLab home">
+                    <img class="brand__logo" src="assets/logo-96.png" width="32" height="32" alt="">
+                    <span class="brand__text">
+                        <span class="brand__name">VirenRAGLab</span>
+                        <span class="brand__tag">Experiment · Evaluate · Enrich</span>
+                    </span>
+                </a>
+                <button class="icon-btn sidebar__close" data-action="close-sidebar" aria-label="Close sidebar">
+                    <svg class="icon"><use href="#i-x"/></svg>
                 </button>
-
-                <button id="new-chat-btn">
-                    New Chat
-                </button>
-
             </div>
 
-        </div>
-
-        <!-- CHAT MESSAGES -->
-
-        <div id="chat-messages">
-
-            <div class="message assistant">
-
-                <div class="message-content">
-
-                    Welcome to Viren RAG LAB.
-                    Upload documents and start asking questions.
-
+            <div class="sidebar__section">
+                <div class="sidebar__section-head">
+                    <span class="eyebrow">Collections</span>
+                    <button class="icon-btn icon-btn--sm" data-action="new-collection" aria-label="New collection" data-tooltip="New collection">
+                        <svg class="icon"><use href="#i-plus"/></svg>
+                    </button>
                 </div>
-
+                <ul class="nav-list" id="collection-list" role="list" aria-busy="true"></ul>
             </div>
 
-        </div>
+            <div class="sidebar__section sidebar__section--grow">
+                <div class="sidebar__section-head">
+                    <span class="eyebrow">Chats</span>
+                    <button class="icon-btn icon-btn--sm" data-action="new-chat" aria-label="New chat" data-tooltip="New chat">
+                        <svg class="icon"><use href="#i-new-chat"/></svg>
+                    </button>
+                </div>
+                <div class="session-list" id="session-list" aria-busy="true"></div>
+            </div>
 
-        <!-- INPUT -->
+            <div class="sidebar__footer">
+                <div class="status" id="backend-status" role="status" aria-live="polite">
+                    <span class="status__dot" data-state="connecting"></span>
+                    <span class="status__label">Connecting…</span>
+                </div>
+                <button class="icon-btn" data-action="toggle-theme" aria-label="Toggle color theme" data-tooltip="Toggle theme">
+                    <svg class="icon icon--theme-dark"><use href="#i-moon"/></svg>
+                    <svg class="icon icon--theme-light"><use href="#i-sun"/></svg>
+                </button>
+            </div>
+        </aside>
 
-        <div class="chat-input-container">
+        <!-- ============ MAIN / CHAT ============ -->
+        <main class="main" id="main">
+            <header class="topbar">
+                <button class="icon-btn topbar__menu" data-action="open-sidebar" aria-label="Open sidebar">
+                    <svg class="icon"><use href="#i-menu"/></svg>
+                </button>
+                <div class="topbar__title">
+                    <h1 id="collection-title">Loading…</h1>
+                    <p id="collection-subtitle" class="topbar__subtitle"></p>
+                </div>
+                <div class="topbar__actions">
+                    <button class="btn btn--ghost" data-action="upload" id="upload-btn">
+                        <svg class="icon"><use href="#i-upload"/></svg>
+                        <span class="hide-sm">Upload PDFs</span>
+                    </button>
+                    <button class="btn btn--ghost" data-action="new-chat">
+                        <svg class="icon"><use href="#i-new-chat"/></svg>
+                        <span class="hide-sm">New chat</span>
+                    </button>
+                    <button class="icon-btn" data-action="toggle-inspector" aria-label="Toggle inspector panel" aria-controls="inspector" data-tooltip="Inspector">
+                        <svg class="icon"><use href="#i-panel-right"/></svg>
+                    </button>
+                </div>
+            </header>
 
-            <textarea
-                id="chat-input"
-                placeholder="Ask a question..."></textarea>
+            <section class="conversation" id="conversation" aria-label="Conversation">
+                <div class="conversation__inner" id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+            </section>
 
-            <button id="send-btn">
-                Send
-            </button>
-
-        </div>
-
-    </main>
-
-    <!-- ================================= -->
-    <!-- RIGHT PANEL -->
-    <!-- ================================= -->
-
-    <aside class="right-panel">
-
-        <!-- SOURCES -->
-
-        <div class="panel-card">
-
-            <h3>
-                Sources
-            </h3>
-
-            <div id="source-panel">
-
-                <div class="source-card">
-
-                    <div class="source-title">
-                        No sources
+            <form class="composer" id="composer" autocomplete="off">
+                <div class="composer__box">
+                    <label for="composer-input" class="visually-hidden">Ask a question about your documents</label>
+                    <textarea id="composer-input" rows="1" maxlength="4000"
+                        placeholder="Ask a question about your documents…" enterkeyhint="send"></textarea>
+                    <div class="composer__bar">
+                        <span class="composer__hint" id="composer-hint">
+                            <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for newline
+                        </span>
+                        <span class="composer__count" id="composer-count" aria-hidden="true"></span>
+                        <button type="submit" class="send-btn" id="send-btn" aria-label="Send message" disabled>
+                            <svg class="icon icon--send"><use href="#i-arrow-up"/></svg>
+                            <svg class="icon icon--stop"><use href="#i-stop"/></svg>
+                        </button>
                     </div>
-
                 </div>
+                <p class="composer__disclaimer">Answers are generated only from your uploaded documents. Verify important facts against the cited sources.</p>
+            </form>
+        </main>
 
+        <!-- ============ INSPECTOR ============ -->
+        <aside class="inspector" id="inspector" aria-label="Inspector">
+            <div class="inspector__head">
+                <div class="tabs" role="tablist" aria-label="Inspector sections">
+                    <button class="tab" role="tab" id="tab-sources" aria-controls="panel-sources" aria-selected="true" data-tab="sources">
+                        <svg class="icon"><use href="#i-quote"/></svg><span>Sources</span>
+                    </button>
+                    <button class="tab" role="tab" id="tab-pipeline" aria-controls="panel-pipeline" aria-selected="false" tabindex="-1" data-tab="pipeline">
+                        <svg class="icon"><use href="#i-activity"/></svg><span>Pipeline</span>
+                    </button>
+                    <button class="tab" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" tabindex="-1" data-tab="library">
+                        <svg class="icon"><use href="#i-library"/></svg><span>Library</span>
+                    </button>
+                    <button class="tab" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" data-tab="settings">
+                        <svg class="icon"><use href="#i-sliders"/></svg><span>Tuning</span>
+                    </button>
+                </div>
+                <button class="icon-btn inspector__close" data-action="toggle-inspector" aria-label="Close inspector">
+                    <svg class="icon"><use href="#i-x"/></svg>
+                </button>
             </div>
 
-        </div>
-
-        <!-- COLLECTION STATS -->
-
-        <div class="panel-card">
-            <h3>Collection Stats</h3>
-            <div id="collection-stats">
-
-                <div class="metric expandable" id="docs-metric-toggle">
-                    <span style="display: flex; align-items: center; gap: 6px;">
-                        Documents <span style="font-size: 0.6rem; color: var(--muted);">▼</span>
-                    </span>
-                    <span id="stat-documents">0</span>
-                </div>
-                
-                <div id="docs-list-container" class="hidden"></div>
-
-                <div class="metric">
-                    <span>Sessions</span>
-                    <span id="stat-sessions">0</span>
-                </div>
-                
-                <div class="metric">
-                    <span>Messages</span>
-                    <span id="stat-messages">0</span>
-                </div>
-
+            <div class="inspector__body">
+                <section class="tab-panel" role="tabpanel" id="panel-sources" aria-labelledby="tab-sources"></section>
+                <section class="tab-panel" role="tabpanel" id="panel-pipeline" aria-labelledby="tab-pipeline" hidden></section>
+                <section class="tab-panel" role="tabpanel" id="panel-library" aria-labelledby="tab-library" hidden></section>
+                <section class="tab-panel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden></section>
             </div>
-        </div>
-        <!-- RETRIEVAL SETTINGS -->
+        </aside>
 
-        <div class="panel-card">
-
-            <h3>
-                Retrieval Settings
-            </h3>
-
-            <div class="setting-group">
-
-                <label>
-                    Dense K
-                </label>
-
-                <input
-                    type="number"
-                    id="dense-k"
-                    value="20">
-
-            </div>
-
-            <div class="setting-group">
-
-                <label>
-                    BM25 K
-                </label>
-
-                <input
-                    type="number"
-                    id="bm25-k"
-                    value="20">
-
-            </div>
-
-            <div class="setting-group">
-
-                <label>
-                    Candidates in Reranker
-                </label>
-
-                <input
-                    type="number"
-                    id="rerank-k"
-                    value="20">
-
-            </div>
-
-            <div class="setting-group">
-
-                <label>
-                    Final top_K
-                </label>
-
-                <input
-                    type="number"
-                    id="final-k"
-                    value="5">
-
-            </div>
-
-        </div>
-
-        <!-- METRICS -->
-
-        <div class="panel-card">
-
-            <h3>
-                Metrics(Latest Retrieval)
-            </h3>
-
-            <div id="metrics-panel">
-
-                <div class="metric">
-
-                    <span>
-                        Dense
-                    </span>
-
-                    <span>
-                        0 ms
-                    </span>
-
-                </div>
-
-                <div class="metric">
-
-                    <span>
-                        BM25
-                    </span>
-
-                    <span>
-                        0 ms
-                    </span>
-
-                </div>
-
-                <div class="metric">
-
-                    <span>
-                        Rerank
-                    </span>
-
-                    <span>
-                        0 ms
-                    </span>
-
-                </div>
-
-                <div class="metric">
-
-                    <span>
-                        Total
-                    </span>
-
-                    <span>
-                        0 ms
-                    </span>
-
-                </div>
-
-            </div>
-
-        </div>
-
-    </aside>
-
-</div>
-
-<!-- ================================= -->
-<!-- CREATE COLLECTION MODAL -->
-<!-- ================================= -->
-
-<div
-    id="collection-modal"
-    class="modal hidden">
-
-    <div class="modal-content">
-
-        <h2>
-            Create Collection
-        </h2>
-
-        <input
-            id="collection-name"
-            type="text"
-            placeholder="Collection Name">
-
-        <textarea
-            id="collection-description"
-            placeholder="Collection Description"></textarea>
-
-        <div class="modal-actions">
-
-            <button id="create-collection-confirm">
-                Create
-            </button>
-
-            <button id="close-collection-modal">
-                Cancel
-            </button>
-
-        </div>
-
+        <div class="scrim" id="scrim" data-action="close-overlays" aria-hidden="true"></div>
     </div>
 
-</div>
+    <!-- Floating citation preview -->
+    <div class="cite-popover" id="cite-popover" role="tooltip" hidden></div>
 
-<!-- ================================= -->
-<!-- UPLOAD MODAL -->
-<!-- ================================= -->
+    <!-- Toasts -->
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
 
-<div
-    id="upload-modal"
-    class="modal hidden">
-
-    <div class="modal-content">
-
-        <h2>
-            Upload Documents
-        </h2>
-
-        <input
-            id="pdf-upload"
-            type="file"
-            multiple
-            accept=".pdf">
-
-        <div class="modal-actions">
-
-            <button id="upload-confirm">
-                Upload
-            </button>
-
-            <button id="close-upload-modal">
-                Cancel
-            </button>
-
-        </div>
-
-    </div>
-
-</div>
-
-<script src="app.js"></script>
-
+    <noscript>
+        <div class="noscript">VirenRAGLab requires JavaScript to run.</div>
+    </noscript>
+</body>
+</html>
