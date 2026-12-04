@@ -446,7 +446,7 @@ export function initInspector() {
         renderLibrary.last = s.currentCollection;
         renderLibrary(s);
     });
-    store.subscribe((s) => s.retrieval, renderSettings);
+    store.subscribe((s) => s.retrieval, (_, s) => renderSettings(s));
 
     const st = store.get();
     renderSources(st);

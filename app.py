@@ -11,6 +11,7 @@ http://localhost:8000/docs
 """
 
 import json
+import os
 import re
 import shutil
 from datetime import datetime
@@ -44,15 +45,32 @@ from database import (
 
 app = FastAPI(title="FirstRAG", version="1.0.0")
 
+# Allowed browser origins. Override with the ALLOWED_ORIGINS env variable
+# (comma-separated) and ALLOWED_ORIGIN_REGEX, without touching code.
+DEFAULT_ALLOWED_ORIGINS = [
+    "https://virenraglab-frontend.vercel.app",
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+]
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", ",".join(DEFAULT_ALLOWED_ORIGINS)).split(",")
+    if o.strip()
+]
+# Vercel preview deployments of the frontend project.
+ALLOWED_ORIGIN_REGEX = os.getenv(
+    "ALLOWED_ORIGIN_REGEX",
+    r"^https://virenraglab-f[a-z0-9-]*\.vercel\.app$",
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX or None,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    max_age=600,
 )
 
 # ==================================================

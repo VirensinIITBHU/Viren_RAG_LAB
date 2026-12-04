@@ -99,8 +99,13 @@ function renderCollections() {
 /* ------------------------------- Sessions ------------------------------- */
 
 function renderSessions() {
-    const { sessions, currentCollection, currentSessionId, collections } = store.get();
-    sessionList.setAttribute("aria-busy", String(sessions === null));
+    const { sessions, currentCollection, currentSessionId, collections, collectionsError } = store.get();
+    sessionList.setAttribute("aria-busy", String(sessions === null && !collectionsError));
+
+    if (collections === null && collectionsError) {
+        render(sessionList, h("p", { class: "nav-empty", text: "Chats will appear once the backend is reachable." }));
+        return;
+    }
 
     if (sessions === null || collections === null) {
         render(sessionList, skeleton(5));
@@ -176,7 +181,7 @@ function renderSessions() {
 
 export function initSidebar() {
     store.watch([(s) => s.collections, (s) => s.collectionsError, (s) => s.currentCollection], renderCollections);
-    store.watch([(s) => s.sessions, (s) => s.collections, (s) => s.currentCollection, (s) => s.currentSessionId], renderSessions);
+    store.watch([(s) => s.sessions, (s) => s.collections, (s) => s.collectionsError, (s) => s.currentCollection, (s) => s.currentSessionId], renderSessions);
     renderCollections();
     renderSessions();
 }

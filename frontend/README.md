@@ -1,0 +1,54 @@
+# VirenRAGLab Frontend
+
+Dependency-free static frontend (HTML + CSS + native ES modules). No build step:
+any static host (Vercel, Netlify, GitHub Pages, nginx) can serve this folder as-is.
+
+## Configure
+
+Edit `config.js` per deployment:
+
+| Key | Default | Purpose |
+|---|---|---|
+| `API_BASE` | HF Space URL | FastAPI backend base URL (no trailing slash) |
+| `CHAT_TIMEOUT_MS` | `180000` | Max wait for an answer |
+| `UPLOAD_TIMEOUT_MS` | `900000` | Max wait for upload + indexing |
+| `MAX_UPLOAD_FILE_MB` | `50` | Client-side per-file limit |
+
+The backend must allow the frontend's origin in CORS (`ALLOWED_ORIGINS` /
+`ALLOWED_ORIGIN_REGEX` in `app.py`).
+
+## Run locally
+
+```bash
+python -m http.server 5500 --directory frontend
+```
+
+Then open http://localhost:5500.
+
+## Structure
+
+```
+config.js              runtime config (not bundled)
+css/tokens.css         design tokens, light/dark themes
+css/base.css           reset, utilities
+css/layout.css         responsive app shell
+css/components.css     UI components
+js/main.js             entry point / boot sequence
+js/api.js              HTTP client (timeouts, retries, error normalisation)
+js/store.js            observable state store
+js/actions.js          business logic; the only module that calls the API
+js/ui/*                DOM builder, markdown, dialogs, menus, toasts, formatting
+js/features/*          views: sidebar, chat, composer, inspector, upload, health, router
+```
+
+## Features
+
+- Grounded answers with inline citations and hover previews of the source passage
+- Inspector: sources, pipeline latency waterfall, document library, retrieval tuning presets
+- Drag-and-drop PDF upload with progress, validation and duplicate detection
+- Deep links (`#/c/<collection>/s/<session>`), light/dark theme, responsive drawers
+- Cold-start aware: retries and a "backend waking up" state for sleeping HF Spaces
+- XSS-safe rendering, keyboard navigation, ARIA roles, reduced-motion support
+
+Keyboard: `Enter` send · `Shift+Enter` newline · `/` focus input ·
+`Ctrl/Cmd+Shift+O` new chat · `Ctrl/Cmd+.` toggle inspector · `Esc` close panels

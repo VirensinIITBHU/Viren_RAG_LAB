@@ -1018,7 +1018,9 @@ button.chip:hover {
 }
 
 /* --------------------------------- Panels --------------------------------- */
-.panel-section + .panel-section {
+.panel-section + .panel-section,
+.kpis + .panel-section,
+.stat-grid + .panel-section {
     margin-top: var(--space-6);
 }
 
@@ -1144,7 +1146,8 @@ button.chip:hover {
 }
 
 .source-card__text {
-    padding: 0 var(--space-3) var(--space-3) calc(var(--space-3) + 22px + var(--space-3));
+    /* Bottom spacing as margin, not padding, so line-clamp doesn't reveal a partial line. */
+    margin: 0 var(--space-3) var(--space-3) calc(var(--space-3) + 22px + var(--space-3));
     font-size: var(--text-xs);
     line-height: var(--leading-relaxed);
     color: var(--text-secondary);

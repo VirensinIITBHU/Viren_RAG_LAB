@@ -39,7 +39,12 @@ const SUGGESTIONS = [
 /* ------------------------------------------------------------------ */
 
 function renderHeader() {
-    const { currentCollection, stats, collections, sessions, currentSessionId } = store.get();
+    const { currentCollection, stats, collections, collectionsError, sessions, currentSessionId } = store.get();
+    if (collections === null && collectionsError) {
+        titleEl.textContent = "VirenRAGLab";
+        subtitleEl.textContent = "Backend unavailable";
+        return;
+    }
     if (collections === null) {
         titleEl.textContent = "Loading…";
         subtitleEl.textContent = "";
@@ -454,7 +459,7 @@ export function initChat() {
         ],
         renderConversation
     );
-    store.watch([(s) => s.currentCollection, (s) => s.stats, (s) => s.collections, (s) => s.sessions, (s) => s.currentSessionId], renderHeader);
+    store.watch([(s) => s.currentCollection, (s) => s.stats, (s) => s.collections, (s) => s.collectionsError, (s) => s.sessions, (s) => s.currentSessionId], renderHeader);
     store.watch([(s) => s.highlightSource, (s) => s.selectedMessageId], markActiveCitations);
     renderConversation(store.get());
     renderHeader();
