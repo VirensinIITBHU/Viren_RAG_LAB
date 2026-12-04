@@ -15,6 +15,69 @@ export const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
 
 const PH = "\u0000";
 
+/* ------------------------------------------------------------------ */
+/* Math (KaTeX)                                                        */
+/* ------------------------------------------------------------------ */
+
+// Code spans/fences are matched first so math-looking text inside code is
+// left alone. Then: $$..$$, \[..\], \(..\), and conservative $..$ (no space
+// after the opening / before the closing $, not followed by a digit, so
+// prices like "$5 and $10" are not treated as math).
+const MATH_RE = /(```[\s\S]*?(?:```|$)|`[^`\n]+`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$\w])\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\d$\w])/g;
+
+function renderMath(tex, display) {
+    const katex = typeof window !== "undefined" ? window.katex : null;
+    if (katex) {
+        try {
+            // trust:false (default) keeps \href, \htmlClass etc. disabled: output is safe HTML.
+            return katex.renderToString(tex, {
+                displayMode: display,
+                throwOnError: false,
+                strict: "ignore",
+                trust: false,
+                output: "htmlAndMathml",
+            });
+        } catch {
+            /* fall through to plain rendering */
+        }
+    }
+    return `<code class="math-fallback">${escapeHtml(tex)}</code>`;
+}
+
+/** Replaces math with placeholders; returns [text, mathList]. */
+function extractMath(src) {
+    const math = [];
+    const text = src.replace(MATH_RE, (match, code, dbl, brk, paren, single) => {
+        if (code !== undefined) return match;
+        const display = dbl !== undefined || brk !== undefined;
+        const tex = (dbl ?? brk ?? paren ?? single).trim();
+        if (!tex) return match;
+        math.push({ tex, display });
+        const token = `${PH}${display ? "D" : "I"}${math.length - 1}${PH}`;
+        // Display math starts its own line; text right after it (typically a
+        // citation) stays attached so it can be shown beside the formula.
+        return display ? `\n${token}` : token;
+    });
+    return [text, math];
+}
+
+const CITE_HTML = '<button type="button" class="cite[^"]*" data-cite="\\d+" aria-label="Citation \\d+">\\d+</button>';
+
+function restoreMath(html, math) {
+    if (!math.length) return html;
+    const D = (i) => `<span class="math-display">${renderMath(math[i].tex, true)}</span>`;
+    return html
+        // Citations (and trailing punctuation) right after a formula sit beside it.
+        .replace(
+            new RegExp(`${PH}D(\\d+)${PH}(?:<br>|</p><p>)?\\s*((?:${CITE_HTML})+[.,;:]?)(?=<br>|</p>|</li>|$)`, "g"),
+            (_, i, cites) => `<span class="math-block">${D(Number(i))}<span class="math-after">${cites}</span></span>`
+        )
+        .replace(new RegExp(`<br>(?=${PH}D|<span class="math-block">)`, "g"), "")
+        .replace(new RegExp(`(${PH}D\\d+${PH}|</span></span>)<br>`, "g"), "$1")
+        .replace(new RegExp(`${PH}D(\\d+)${PH}`, "g"), (_, i) => D(Number(i)))
+        .replace(new RegExp(`${PH}I(\\d+)${PH}`, "g"), (_, i) => renderMath(math[Number(i)].tex, false));
+}
+
 function citeButton(n, sourceCount) {
     const missing = sourceCount !== null && (n < 1 || n > sourceCount);
     const cls = missing ? "cite cite--missing" : "cite";
@@ -78,8 +141,13 @@ function splitRow(line) {
  * @returns {string} safe HTML
  */
 export function renderMarkdown(src, { sourceCount = null } = {}) {
-    const ctx = { sourceCount };
-    const lines = String(src ?? "").replace(/\r\n?/g, "\n").split("\n");
+    const [text, math] = extractMath(String(src ?? "").replace(/\r\n?/g, "\n"));
+    return restoreMath(renderBlocks(text, { sourceCount }), math);
+}
+
+function renderBlocks(src, ctx) {
+    const { sourceCount } = ctx;
+    const lines = src.split("\n");
     const html = [];
     let i = 0;
 
@@ -144,7 +212,7 @@ export function renderMarkdown(src, { sourceCount = null } = {}) {
                 buf.push(lines[i].match(RE.quote)[1]);
                 i += 1;
             }
-            html.push(`<blockquote>${renderMarkdown(buf.join("\n"), { sourceCount })}</blockquote>`);
+            html.push(`<blockquote>${renderBlocks(buf.join("\n"), { sourceCount })}</blockquote>`);
             continue;
         }
 

@@ -1779,3 +1779,41 @@ dialog.dialog::backdrop {
 .boot-error {
     flex: 1;
 }
+
+/* ---------------------------------- Math ---------------------------------- */
+.prose .katex {
+    font-size: 1.08em;
+}
+
+.math-display {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: var(--space-1) 0;
+}
+
+.math-display .katex-display {
+    margin: var(--space-2) 0;
+}
+
+/* Formula with its citation chips on the right, like an equation tag. */
+.math-block {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.math-block .math-display {
+    flex: 1;
+    min-width: 0;
+}
+
+.math-after {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.math-fallback {
+    white-space: pre-wrap;
+}
