@@ -116,8 +116,16 @@ function sourceCard(s, allScores, highlighted) {
     return card;
 }
 
+// What the Sources panel last showed, so streaming updates don't rebuild it.
+let shownSources = { msg: undefined, sources: undefined, highlight: undefined };
+
 function renderSources(state) {
     const msg = selectedMessage(state);
+    const prev = shownSources;
+    if (prev.msg === msg?.id && prev.sources === msg?.sources && prev.highlight === state.highlightSource) return;
+    shownSources = { msg: msg?.id, sources: msg?.sources, highlight: state.highlightSource };
+    // Cards animate in only when a different answer's sources appear.
+    const enter = prev.msg !== msg?.id || prev.sources !== msg?.sources;
     if (!msg) {
         render(panels.sources, panelEmpty("quote", "No sources yet", "Ask a question and the retrieved passages used to ground the answer will appear here."));
         return;
@@ -143,7 +151,7 @@ function renderSources(state) {
         section(
             `${pluralize(sources.length, "passage")}`,
             h("span", { class: "panel-note", text: `from ${pluralize(docs, "document")}` }),
-            h("div", { class: "source-list" }, sources.map((s) => sourceCard(s, scores, s.n === state.highlightSource)))
+            h("div", { class: ["source-list", enter ? "source-list--enter" : ""] }, sources.map((s) => sourceCard(s, scores, s.n === state.highlightSource)))
         )
     );
     if (state.highlightSource) {

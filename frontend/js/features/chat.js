@@ -246,7 +246,7 @@ function assistantMessage(msg) {
     if (streaming) {
         return h(
             "article",
-            { class: "msg msg--assistant", "aria-label": "Assistant is writing", "aria-busy": "true", dataset: { id: msg.id } },
+            { class: "msg msg--assistant msg--streaming", "aria-label": "Assistant is writing", "aria-busy": "true", dataset: { id: msg.id } },
             avatar,
             h("div", { class: "msg__body" }, prose)
         );
@@ -342,6 +342,8 @@ function renderConversation(state) {
     const empty = computeEmpty(state);
 
     if (empty) {
+        // Same screen as before (e.g. only the health status changed): keep it, so it doesn't animate in again.
+        if (mode === "empty" && log.firstElementChild?.isEqualNode(empty)) return;
         nodes.clear();
         rendered.clear();
         renderThinking(null);
@@ -376,7 +378,18 @@ function renderConversation(state) {
         if (existing) {
             // Only a streaming answer (or the one that just finished) changes in place.
             if (rendered.get(msg.id) !== msg && msg.role === "assistant") {
+                const wasStreaming = existing.classList.contains("msg--streaming");
+                if (wasStreaming && msg.status === "streaming") {
+                    // Update the text in place so the node (and its animations) stay put.
+                    const prose = existing.querySelector(".prose");
+                    // Safe: renderMarkdown escapes all input and emits a fixed tag whitelist.
+                    if (prose) prose.innerHTML = renderMarkdown(msg.content, { sourceCount: (msg.sources || []).length });
+                    rendered.set(msg.id, msg);
+                    grew = true;
+                    continue;
+                }
                 const el = assistantMessage(msg);
+                if (wasStreaming) el.classList.add("msg--settled");
                 existing.replaceWith(el);
                 nodes.set(msg.id, el);
                 rendered.set(msg.id, msg);
