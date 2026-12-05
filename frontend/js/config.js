@@ -17,6 +17,8 @@ export const config = Object.freeze({
     maxUploadFileMb: num(raw.MAX_UPLOAD_FILE_MB, 50),
     maxUploadFiles: num(raw.MAX_UPLOAD_FILES, 20),
     healthIntervalMs: num(raw.HEALTH_INTERVAL_MS, 60000),
+    supabaseUrl: String(raw.SUPABASE_URL || "").trim().replace(/\/+$/, ""),
+    supabaseKey: String(raw.SUPABASE_PUBLISHABLE_KEY || raw.SUPABASE_ANON_KEY || "").trim(),
 });
 
 /** Retrieval tuning bounds. Mirrors the backend ChatRequest model. */
