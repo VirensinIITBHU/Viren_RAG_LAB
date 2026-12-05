@@ -18,7 +18,7 @@ body {
 }
 
 body {
-    background: var(--bg);
+    background: var(--app-bg, var(--bg));
     color: var(--text);
     font-family: var(--font-sans);
     font-size: var(--text-md);

@@ -1,0 +1,526 @@
+/* ==========================================================================
+   Visual layer ("Aurora" look)
+   Loaded after components.css. Layout and components stay in their own
+   files; this file only changes how they look: the floating canvas, glass
+   surfaces, gradient accents and motion. Delete the <link> to fall back to
+   the plain look.
+   ========================================================================== */
+
+/* ------------------------------ App frame -------------------------------- */
+.app {
+    position: relative;
+    isolation: isolate;
+    background: var(--app-bg);
+}
+
+/* Soft ambient light behind everything */
+.app::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(900px 520px at 22% -8%, var(--aurora-1), transparent 65%),
+        radial-gradient(800px 600px at 105% 110%, var(--aurora-2), transparent 60%);
+}
+
+/* Rails: sidebar and inspector sit directly on the app background */
+.sidebar,
+.inspector {
+    background: transparent;
+    border: none;
+}
+
+.sidebar__section--grow,
+.sidebar__footer,
+.account {
+    border-top: none;
+}
+
+.sidebar__section--grow {
+    padding-top: var(--space-4);
+}
+
+/* The conversation is a floating canvas */
+.main {
+    position: relative;
+    margin: var(--frame-gap) 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2xl);
+    background: var(--bg);
+    box-shadow: var(--shadow-lg), inset 0 1px 0 var(--highlight);
+    overflow: hidden;
+}
+
+.app[data-inspector="closed"] .main {
+    margin-right: var(--frame-gap);
+}
+
+.topbar {
+    position: relative;
+    z-index: var(--z-sticky);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-overlay);
+    backdrop-filter: saturate(160%) blur(14px);
+    -webkit-backdrop-filter: saturate(160%) blur(14px);
+}
+
+.topbar__title h1 {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+}
+
+.inspector__head {
+    border-bottom: none;
+    padding: 0 var(--space-4);
+}
+
+.tab-panel {
+    padding: var(--space-2) var(--space-4) var(--space-6);
+}
+
+/* ------------------------------- Brand ----------------------------------- */
+.brand__logo {
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px var(--border-strong), 0 6px 16px -6px rgba(255, 106, 44, 0.45);
+}
+
+.brand__name {
+    letter-spacing: -0.02em;
+}
+
+.eyebrow {
+    letter-spacing: 0.09em;
+    font-weight: 600;
+}
+
+/* ----------------------------- Sidebar nav ------------------------------- */
+.nav-item {
+    border-radius: 10px;
+}
+
+.nav-item:hover {
+    background: var(--glass);
+}
+
+.nav-item[aria-current="true"] {
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--highlight);
+}
+
+.nav-item[aria-current="true"]::before {
+    top: 50%;
+    bottom: auto;
+    left: -2px;
+    width: 4px;
+    height: 16px;
+    transform: translateY(-50%);
+    border-radius: 0 4px 4px 0;
+    background: var(--accent-grad);
+    box-shadow: 0 0 12px var(--accent-ring);
+}
+
+.account {
+    margin: 0 var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.account__avatar {
+    background: var(--accent-grad);
+    color: #fff;
+}
+
+.sidebar__footer {
+    padding: var(--space-3) var(--space-5) var(--space-4);
+}
+
+/* ------------------------------- Buttons --------------------------------- */
+.btn {
+    border-radius: var(--radius-full);
+}
+
+.btn--primary {
+    background: var(--accent-grad);
+    box-shadow: var(--shadow-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    transition: filter var(--dur-fast), transform var(--dur-fast), box-shadow var(--dur-fast);
+}
+
+.btn--primary:hover:not(:disabled) {
+    background: var(--accent-grad);
+    filter: brightness(1.08) saturate(1.05);
+}
+
+.btn--primary:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.btn--secondary {
+    background: var(--glass);
+    box-shadow: inset 0 1px 0 var(--highlight);
+}
+
+.icon-btn {
+    border-radius: var(--radius-full);
+}
+
+.topbar__actions {
+    gap: var(--space-2);
+}
+
+.topbar__actions .btn--ghost {
+    border-color: var(--border);
+    background: var(--surface-1);
+    color: var(--text);
+    height: 34px;
+}
+
+.topbar__actions .btn--ghost:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+}
+
+/* ------------------------------- Messages -------------------------------- */
+.msg--user .msg__bubble {
+    background: linear-gradient(135deg, var(--accent-soft), var(--accent-softer));
+    border: 1px solid var(--accent-soft);
+    border-radius: 20px 20px 6px 20px;
+    padding: 10px 16px;
+}
+
+.msg__avatar {
+    border-radius: 9px;
+    box-shadow: 0 0 0 1px var(--border-strong), 0 4px 14px -4px rgba(255, 106, 44, 0.4);
+}
+
+.prose strong {
+    color: var(--text);
+}
+
+.prose li::marker {
+    color: var(--accent);
+}
+
+.prose pre,
+.prose code {
+    border-radius: var(--radius-md);
+}
+
+.cite {
+    border-radius: var(--radius-full);
+    padding: 0 6px;
+}
+
+.cite:hover,
+.cite:focus-visible,
+.cite[data-active="true"] {
+    background: var(--accent-grad);
+    box-shadow: 0 0 10px var(--accent-ring);
+}
+
+.chip {
+    border-radius: var(--radius-full);
+}
+
+.cite-popover {
+    background: var(--glass-strong);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-radius: var(--radius-lg);
+}
+
+/* ------------------------------ Empty state ------------------------------ */
+.empty__logo {
+    width: 72px;
+    height: 72px;
+    border-radius: 20px;
+    box-shadow: 0 0 0 1px var(--border-strong), 0 0 60px 6px var(--aurora-1), 0 18px 40px -14px rgba(255, 106, 44, 0.6);
+    animation: float 6s var(--ease-in-out) infinite;
+}
+
+@keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-5px); }
+}
+
+.empty__title {
+    font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.5rem);
+    font-weight: 650;
+    letter-spacing: -0.035em;
+    background: var(--accent-text-grad);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    padding-bottom: 0.08em; /* keep descenders inside the clip */
+}
+
+.empty__text {
+    margin-top: var(--space-3);
+}
+
+.suggestions {
+    max-width: 680px;
+    gap: var(--space-3);
+}
+
+.suggestion {
+    position: relative;
+    padding: var(--space-4);
+    border-radius: var(--radius-lg);
+    background: var(--surface-1);
+    box-shadow: inset 0 1px 0 var(--highlight);
+    transition: border-color var(--dur-base), background var(--dur-base), transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base);
+}
+
+.suggestion:hover {
+    border-color: var(--accent-ring);
+    background: var(--surface-2);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md), 0 0 0 4px var(--accent-softer);
+}
+
+.suggestion__title {
+    font-weight: 600;
+}
+
+/* ------------------------------- Composer -------------------------------- */
+.composer {
+    padding-top: var(--space-2);
+}
+
+.composer__box {
+    border-radius: var(--radius-2xl);
+    border-color: var(--border-strong);
+    background: var(--surface-1);
+    box-shadow: var(--shadow-md), inset 0 1px 0 var(--highlight);
+}
+
+.composer__box:focus-within {
+    border-color: var(--accent-ring);
+    box-shadow: 0 0 0 4px var(--accent-softer), 0 12px 36px -12px var(--accent-ring), inset 0 1px 0 var(--highlight);
+}
+
+.composer textarea {
+    padding: 18px var(--space-5) var(--space-1);
+}
+
+.composer__bar {
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
+}
+
+.send-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-full);
+    background: var(--accent-grad);
+    box-shadow: var(--shadow-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.send-btn:hover:not(:disabled) {
+    background: var(--accent-grad);
+    filter: brightness(1.1);
+}
+
+.send-btn:disabled {
+    background: var(--surface-3);
+    box-shadow: none;
+}
+
+.send-btn[data-mode="stop"] {
+    background: var(--text);
+    color: var(--bg);
+    box-shadow: var(--shadow-md);
+}
+
+kbd {
+    border-radius: 6px;
+}
+
+/* --------------------------------- Tabs ---------------------------------- */
+.tabs {
+    padding: 4px;
+    border-radius: var(--radius-full);
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.tab {
+    border-radius: var(--radius-full);
+    transition: background var(--dur-base) var(--ease-out), color var(--dur-fast), box-shadow var(--dur-base);
+}
+
+.tab[aria-selected="true"] {
+    background: var(--bg);
+    box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border-strong);
+}
+
+.tab[aria-selected="true"] .icon {
+    color: var(--accent);
+}
+
+/* ------------------------------ Source cards ----------------------------- */
+.source-card {
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    box-shadow: inset 0 1px 0 var(--highlight);
+    transition: border-color var(--dur-base), box-shadow var(--dur-base), transform var(--dur-base) var(--ease-out);
+}
+
+.source-card:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-md), inset 0 1px 0 var(--highlight);
+}
+
+.source-card__num {
+    border-radius: 7px;
+    color: #fff;
+    background: var(--accent-grad);
+    box-shadow: 0 4px 10px -4px var(--accent-ring);
+}
+
+.score__fill,
+.progress__bar {
+    background: var(--accent-grad);
+}
+
+.kpi,
+.preset,
+.doc-list {
+    border-radius: var(--radius-lg);
+}
+
+.preset[aria-pressed="true"] {
+    box-shadow: 0 0 0 3px var(--accent-softer);
+}
+
+.badge {
+    border-radius: var(--radius-full);
+}
+
+/* ------------------------- Dialogs, menus, toasts ------------------------ */
+dialog.dialog,
+.menu,
+.toast {
+    background: var(--glass-strong);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+dialog.dialog {
+    border-radius: var(--radius-2xl);
+}
+
+.menu {
+    border-radius: var(--radius-lg);
+}
+
+.input,
+.textarea {
+    border-radius: var(--radius-md);
+}
+
+.input:focus,
+.textarea:focus {
+    border-color: var(--accent-ring);
+    box-shadow: 0 0 0 4px var(--accent-softer);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+/* ------------------------------ Login page ------------------------------- */
+.auth-page {
+    background:
+        radial-gradient(700px 480px at 15% 0%, var(--aurora-1), transparent 65%),
+        radial-gradient(700px 520px at 90% 100%, var(--aurora-2), transparent 60%),
+        var(--app-bg);
+}
+
+.auth__brand img {
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    box-shadow: 0 0 0 1px var(--border-strong), 0 0 50px 4px var(--aurora-1), 0 14px 30px -12px rgba(255, 106, 44, 0.6);
+}
+
+.auth__brand-name {
+    font-size: var(--text-xl);
+    letter-spacing: -0.025em;
+}
+
+.auth__card {
+    max-width: 420px;
+    border-radius: var(--radius-2xl);
+    background: var(--glass);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    box-shadow: var(--shadow-lg), inset 0 1px 0 var(--highlight);
+}
+
+.auth__title {
+    font-size: var(--text-2xl);
+    font-weight: 650;
+    letter-spacing: -0.03em;
+}
+
+.auth .input {
+    height: 44px;
+    background: var(--bg);
+}
+
+.auth__submit {
+    height: 44px;
+}
+
+.auth .btn--secondary {
+    height: 42px;
+}
+
+/* ------------------------------ Responsive ------------------------------- */
+@media (max-width: 1279px) {
+    .app[data-inspector] .main {
+        margin-right: var(--frame-gap);
+    }
+
+    .inspector {
+        background: var(--glass-strong);
+        backdrop-filter: blur(20px) saturate(150%);
+        -webkit-backdrop-filter: blur(20px) saturate(150%);
+        border-left: 1px solid var(--border);
+    }
+}
+
+@media (max-width: 899px) {
+    .app,
+    .app[data-inspector] .main {
+        margin: 0;
+    }
+
+    .main {
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+    }
+
+    .sidebar {
+        background: var(--glass-strong);
+        backdrop-filter: blur(20px) saturate(150%);
+        -webkit-backdrop-filter: blur(20px) saturate(150%);
+        border-right: 1px solid var(--border);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .empty__logo {
+        animation: none;
+    }
+}
+
+/* Keep the send button on the right when the hint is hidden (small screens) */
+.send-btn {
+    margin-left: auto;
+}
