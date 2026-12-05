@@ -13,7 +13,7 @@ window.VRL_CONFIG = Object.assign(
         // Supabase project used for login (Project Settings > API).
         // Both values are public by design; never put the secret key here.
         SUPABASE_URL: "https://tdagtysmmjdxbnmazgsi.supabase.co",
-        SUPABASE_PUBLISHABLE_KEY: "",
+        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_CkmjcC4Nx5jDw1wPNHqIqQ_c_BOGnwt",
 
         // Request timeouts (ms). Chat and upload involve LLM calls / embedding,
         // so they are much longer than regular API calls.
