@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-auth="pending">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>VirenRAGLab — Observable Hybrid RAG</title>
     <meta name="description" content="Chat with your PDF collections using grounded, cited answers. Inspect dense, sparse and hybrid retrieval in real time.">
     <meta name="color-scheme" content="dark light">
-    <meta name="theme-color" content="#0B0F14" media="(prefers-color-scheme: dark)">
-    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#08090C" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#F1F0EC" media="(prefers-color-scheme: light)">
     <meta name="referrer" content="strict-origin-when-cross-origin">
 
     <meta property="og:title" content="VirenRAGLab — Observable Hybrid RAG">
@@ -19,7 +19,7 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 
     <!-- Apply saved theme before first paint to avoid a flash -->
     <script>
@@ -37,10 +37,15 @@
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/layout.css">
     <link rel="stylesheet" href="css/components.css">
+    <link rel="stylesheet" href="css/theme.css">
+    <link rel="stylesheet" href="css/motion.css">
 
     <!-- KaTeX (self-hosted, MIT) for rendering LaTeX math in answers -->
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
     <script defer src="vendor/katex/katex.min.js"></script>
+
+    <!-- Supabase client (self-hosted, MIT) for login -->
+    <script src="vendor/supabase/supabase.js"></script>
 
     <!-- Runtime configuration (API base URL etc). Edit config.js per deployment. -->
     <script src="config.js"></script>
@@ -80,6 +85,7 @@
             <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></symbol>
             <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
             <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
+            <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
             <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
         </defs>
     </svg>
@@ -119,6 +125,15 @@
                     </button>
                 </div>
                 <div class="session-list" id="session-list" aria-busy="true"></div>
+            </div>
+
+            <div class="account" id="account">
+                <span class="account__avatar" id="account-avatar" aria-hidden="true"></span>
+                <span class="account__email" id="account-email"></span>
+                <a class="btn btn--primary btn--sm" id="account-upgrade" href="login.html?mode=upgrade" hidden>Create account</a>
+                <button class="icon-btn icon-btn--sm" data-action="sign-out" aria-label="Log out" data-tooltip="Log out">
+                    <svg class="icon"><use href="#i-log-out"/></svg>
+                </button>
             </div>
 
             <div class="sidebar__footer">

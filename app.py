@@ -20,7 +20,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import joinedload, Session
 
+from auth import CurrentUser, get_current_user
 from upload import router as upload_router
+from chat_stream import router as chat_stream_router
 from generate import generate_answer
 from retrieve import get_qdrant_client
 from retrieve_bm25 import invalidate_collection_cache
@@ -38,6 +40,8 @@ from database import (
     update_session_title,
     delete_collection_records,
     list_document_names,
+    list_chat_sessions,
+    make_store_name,
 )
 
 # ==================================================
@@ -97,6 +101,7 @@ def startup():
     print("FirstRAG API Started")
 
 app.include_router(upload_router, tags=["Upload"])
+app.include_router(chat_stream_router, tags=["Chat"])
 
 # ==================================================
 # REQUEST MODELS
@@ -135,22 +140,33 @@ def root():
 def health():
     return {"status": "healthy"}
 
+@app.get("/me")
+def me(user: CurrentUser = Depends(get_current_user)):
+    """The logged-in user. Useful for checking a token works."""
+    return {"id": user.id, "email": user.email}
+
 # ==================================================
 # COLLECTIONS
 # ==================================================
 
 @app.post("/collections")
-def create_collection(request: CreateCollectionRequest, db: Session = Depends(get_db)):
+def create_collection(
+    request: CreateCollectionRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
     collection_name = sanitize_collection_name(request.name)
 
     if not collection_name.strip("_-"):
         raise HTTPException(status_code=422, detail="Collection name must contain letters or numbers")
 
-    if get_collection(db, collection_name):
+    if get_collection(db, collection_name, user.id):
         raise HTTPException(status_code=409, detail="Collection already exists")
 
     collection = Collection(
+        user_id=user.id,
         name=collection_name,
+        store_name=make_store_name(user.id, collection_name),
         description=request.description,
         chunk_dir="",
     )
@@ -167,8 +183,13 @@ def create_collection(request: CreateCollectionRequest, db: Session = Depends(ge
     }
 
 @app.get("/collections")
-def collections(db: Session = Depends(get_db)):
-    rows = db.query(Collection).order_by(Collection.created_at.desc()).all()
+def collections(db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+    rows = (
+        db.query(Collection)
+        .filter(Collection.user_id == user.id)
+        .order_by(Collection.created_at.desc())
+        .all()
+    )
     return {
         "count": len(rows),
         "collections": [
@@ -184,8 +205,12 @@ def collections(db: Session = Depends(get_db)):
     }
 
 @app.get("/collections/{collection_name}")
-def collection_details(collection_name: str, db: Session = Depends(get_db)):
-    collection = get_collection(db, collection_name)
+def collection_details(
+    collection_name: str,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    collection = get_collection(db, collection_name, user.id)
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
 
@@ -198,8 +223,12 @@ def collection_details(collection_name: str, db: Session = Depends(get_db)):
     }
 
 @app.get("/collections/{collection_name}/stats")
-def collection_stats(collection_name: str, db: Session = Depends(get_db)):
-    collection = get_collection(db, collection_name)
+def collection_stats(
+    collection_name: str,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    collection = get_collection(db, collection_name, user.id)
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
 
@@ -225,19 +254,24 @@ def collection_stats(collection_name: str, db: Session = Depends(get_db)):
     }
 
 @app.delete("/collections/{collection_name}")
-def delete_collection(collection_name: str, db: Session = Depends(get_db)):
-    collection = get_collection(db, collection_name)
+def delete_collection(
+    collection_name: str,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    collection = get_collection(db, collection_name, user.id)
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
 
     try:
         client = get_qdrant_client()
-        if client.collection_exists(collection.name):
-            client.delete_collection(collection.name)
+        if collection.store_name and client.collection_exists(collection.store_name):
+            client.delete_collection(collection.store_name)
     except Exception as e:
         print(f"Qdrant delete warning: {e}")
 
-    invalidate_collection_cache(collection.name)
+    if collection.store_name:
+        invalidate_collection_cache(collection.store_name)
     delete_collection_records(db, collection)
 
     return {
@@ -251,8 +285,12 @@ def delete_collection(collection_name: str, db: Session = Depends(get_db)):
 # ==================================================
 
 @app.post("/sessions")
-def create_session(request: CreateSessionRequest, db: Session = Depends(get_db)):
-    collection = get_collection(db, request.collection_name)
+def create_session(
+    request: CreateSessionRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    collection = get_collection(db, request.collection_name, user.id)
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
 
@@ -268,13 +306,8 @@ def create_session(request: CreateSessionRequest, db: Session = Depends(get_db))
     }
 
 @app.get("/sessions")
-def list_sessions(db: Session = Depends(get_db)):
-    sessions = (
-        db.query(ChatSession)
-        .options(joinedload(ChatSession.collection))
-        .order_by(ChatSession.updated_at.desc())
-        .all()
-    )
+def list_sessions(db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+    sessions = list_chat_sessions(db, user.id)
 
     return {
         "count": len(sessions),
@@ -296,7 +329,13 @@ def list_sessions(db: Session = Depends(get_db)):
 # ==================================================
 
 @app.get("/history/{session_id}")
-def history(session_id: int, db: Session = Depends(get_db)):
+def history(
+    session_id: int,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    if not get_chat_session(db, session_id, user.id):
+        raise HTTPException(status_code=404, detail="Session not found")
     history_data = build_chat_history(db, session_id)
     return {
         "session_id": session_id,
@@ -308,8 +347,12 @@ def history(session_id: int, db: Session = Depends(get_db)):
 # ==================================================
 
 @app.post("/chat")
-def chat(request: ChatRequest, db: Session = Depends(get_db)):
-    session = get_chat_session(db, request.session_id)
+def chat(
+    request: ChatRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    session = get_chat_session(db, request.session_id, user.id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -322,7 +365,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
             session_id=request.session_id,
             title=request.query[:60]
         )
-        session = get_chat_session(db, request.session_id)
+        session = get_chat_session(db, request.session_id, user.id)
 
     collection = session.collection
     chat_history = build_chat_history(db, request.session_id)
@@ -337,7 +380,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
     try:
         response = generate_answer(
             query=request.query,
-            collection_name=collection.name,
+            collection_name=collection.store_name,
             chat_history=chat_history,
             dense_k=request.dense_k,
             bm25_k=request.bm25_k,
@@ -381,8 +424,13 @@ class RenameSessionRequest(BaseModel):
     title: str
 
 @app.put("/sessions/{session_id}")
-def rename_session(session_id: int, request: RenameSessionRequest, db: Session = Depends(get_db)):
-    session = get_chat_session(db, session_id)
+def rename_session(
+    session_id: int,
+    request: RenameSessionRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    session = get_chat_session(db, session_id, user.id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     
@@ -390,8 +438,12 @@ def rename_session(session_id: int, request: RenameSessionRequest, db: Session =
     return {"success": True, "new_title": request.title}
 
 @app.delete("/sessions/{session_id}")
-def delete_session(session_id: int, db: Session = Depends(get_db)):
-    session = get_chat_session(db, session_id)
+def delete_session(
+    session_id: int,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    session = get_chat_session(db, session_id, user.id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     

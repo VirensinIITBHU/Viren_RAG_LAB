@@ -37,13 +37,29 @@ function applyTheme(pref = getThemePref()) {
     });
 }
 
-function setThemePref(pref) {
+function setThemePref(pref, originEl) {
     try {
         localStorage.setItem(THEME_KEY, pref);
     } catch {
         /* storage unavailable: still apply for this visit */
     }
-    applyTheme(pref);
+
+    const root = document.documentElement;
+    const resolved = pref === "system" ? (systemLightMq.matches ? "light" : "dark") : pref;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // Grow the new theme out of the clicked button as a circle where supported.
+    if (document.startViewTransition && originEl && !reduce && resolved !== root.dataset.theme) {
+        const r = originEl.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        root.style.setProperty("--vt-x", `${x}px`);
+        root.style.setProperty("--vt-y", `${y}px`);
+        root.style.setProperty("--vt-r", `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
+        document.startViewTransition(() => applyTheme(pref));
+    } else {
+        applyTheme(pref);
+    }
 }
 
 function openThemeMenu(trigger) {
@@ -54,7 +70,7 @@ function openThemeMenu(trigger) {
             label: t.label,
             icon: t.icon,
             checked: t.value === current,
-            onSelect: () => setThemePref(t.value),
+            onSelect: () => setThemePref(t.value, trigger),
         }))
     );
 }

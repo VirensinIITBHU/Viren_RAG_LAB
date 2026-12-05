@@ -11,10 +11,16 @@ import { toast } from "../ui/toast.js";
 import { formatBytes, humanizeCollectionName, pluralize } from "../ui/format.js";
 import * as actions from "../actions.js";
 
+/** Must match GUEST_MAX_FILE_MB / GUEST_MAX_DOCUMENTS on the backend (upload.py). */
+const GUEST_MAX_FILE_MB = 10;
+const GUEST_MAX_DOCUMENTS = 3;
+
+const maxFileMb = () => (store.get().isGuest ? Math.min(GUEST_MAX_FILE_MB, config.maxUploadFileMb) : config.maxUploadFileMb);
+
 function validateFile(file, existing) {
     if (!/\.pdf$/i.test(file.name) || (file.type && file.type !== "application/pdf")) return "Not a PDF";
     if (file.size === 0) return "File is empty";
-    if (file.size > config.maxUploadFileMb * 1024 * 1024) return `Larger than ${config.maxUploadFileMb} MB`;
+    if (file.size > maxFileMb() * 1024 * 1024) return `Larger than ${maxFileMb()} MB`;
     if (existing.has(file.name)) return "Already in collection — will be skipped";
     return null;
 }
@@ -38,7 +44,10 @@ export async function openUploadDialog() {
         { class: "dropzone", role: "button", tabIndex: 0, "aria-label": "Choose PDF files or drag and drop them here" },
         icon("upload"),
         h("div", { class: "dropzone__title", text: "Drop PDFs here or click to browse" }),
-        h("div", { class: "dropzone__hint", text: `Up to ${config.maxUploadFiles} files · ${config.maxUploadFileMb} MB each` })
+        h("div", { class: "dropzone__hint", text: store.get().isGuest
+                ? `Guests: up to ${GUEST_MAX_DOCUMENTS} PDFs in total · ${maxFileMb()} MB each`
+                : `Up to ${config.maxUploadFiles} files · ${config.maxUploadFileMb} MB each`,
+        })
     );
     const list = h("div", { class: "file-list", role: "list" });
     const status = h("div", { hidden: true });

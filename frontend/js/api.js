@@ -4,8 +4,11 @@
  * - Every request has a timeout (AbortController) and can be cancelled.
  * - Idempotent GETs are retried with exponential backoff (HF Spaces cold starts).
  * - Errors are normalised into ApiError with a human-readable message.
+ * - Every request carries the logged-in user's access token. A 401 triggers
+ *   one token refresh and retry; if that fails, the user is sent to log in.
  */
 import { config } from "./config.js";
+import { getAccessToken, redirectToLogin, refreshAccessToken } from "./auth.js";
 
 export class ApiError extends Error {
     /**
@@ -38,7 +41,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function friendlyStatus(status) {
     if (status === 400 || status === 422) return "The request was invalid.";
-    if (status === 401 || status === 403) return "You are not allowed to do that.";
+    if (status === 401) return "Your session has expired. Please log in again.";
+    if (status === 403) return "You are not allowed to do that.";
     if (status === 404) return "The requested resource was not found.";
     if (status === 409) return "That already exists.";
     if (status === 413) return "The upload is too large for the server.";
@@ -77,6 +81,7 @@ async function parseBody(response) {
 async function request(path, { method = "GET", body, timeout = config.requestTimeoutMs, signal, retries } = {}) {
     const maxRetries = retries ?? (method === "GET" ? 2 : 0);
     let attempt = 0;
+    let refreshed = false;
 
     // eslint-disable-next-line no-constant-condition
     while (true) {
@@ -91,6 +96,8 @@ async function request(path, { method = "GET", body, timeout = config.requestTim
 
         try {
             const init = { method, signal: controller.signal, headers: { Accept: "application/json" } };
+            const token = await getAccessToken();
+            if (token) init.headers.Authorization = `Bearer ${token}`;
             if (body !== undefined) {
                 init.headers["Content-Type"] = "application/json";
                 init.body = JSON.stringify(body);
@@ -98,6 +105,14 @@ async function request(path, { method = "GET", body, timeout = config.requestTim
 
             const response = await fetch(`${config.apiBase}${path}`, init);
             const data = await parseBody(response);
+
+            if (response.status === 401 && path !== "/health") {
+                if (!refreshed && (await refreshAccessToken())) {
+                    refreshed = true;
+                    continue;
+                }
+                redirectToLogin("expired");
+            }
 
             if (!response.ok) {
                 const retryable = response.status >= 502 && response.status <= 504;
@@ -145,7 +160,22 @@ const seg = (value) => encodeURIComponent(String(value));
  * @param {File[]} files
  * @param {{onProgress?: (fraction: number) => void, onUploaded?: () => void, signal?: AbortSignal}} [opts]
  */
-function uploadDocuments(collection, files, { onProgress, onUploaded, signal } = {}) {
+async function uploadDocuments(collection, files, opts = {}) {
+    const token = await getAccessToken();
+    try {
+        return await sendUpload(collection, files, token, opts);
+    } catch (err) {
+        if (err.status !== 401) throw err;
+        const fresh = await refreshAccessToken();
+        if (!fresh) {
+            redirectToLogin("expired");
+            throw err;
+        }
+        return sendUpload(collection, files, fresh, opts);
+    }
+}
+
+function sendUpload(collection, files, token, { onProgress, onUploaded, signal } = {}) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const form = new FormData();
@@ -156,6 +186,7 @@ function uploadDocuments(collection, files, { onProgress, onUploaded, signal } =
         xhr.timeout = config.uploadTimeoutMs;
         xhr.responseType = "json";
         xhr.setRequestHeader("Accept", "application/json");
+        if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
         xhr.upload.addEventListener("progress", (e) => {
             if (e.lengthComputable) onProgress?.(e.loaded / e.total);
@@ -180,8 +211,123 @@ function uploadDocuments(collection, files, { onProgress, onUploaded, signal } =
     });
 }
 
+/**
+ * Streams a chat answer from POST /chat/stream (newline-delimited JSON).
+ * Calls `onEvent` for every event as it arrives and resolves when the answer
+ * is complete. Throws ApiError with code "stream_unsupported" when the backend
+ * has no streaming endpoint, so callers can fall back to `api.chat`.
+ *
+ * The timeout is an idle timeout: it only fires when nothing has arrived for
+ * `config.chatTimeoutMs`, so long answers are never cut off while flowing.
+ *
+ * @param {object} payload
+ * @param {{signal?: AbortSignal, onEvent?: (event: any) => void}} [opts]
+ */
+async function chatStream(payload, { signal, onEvent } = {}) {
+    let refreshed = false;
+
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+        const controller = new AbortController();
+        let timedOut = false;
+        let timer = null;
+        const arm = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+            }, config.chatTimeoutMs);
+        };
+        const onAbort = () => controller.abort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        arm();
+
+        try {
+            const headers = { Accept: "application/x-ndjson", "Content-Type": "application/json" };
+            const token = await getAccessToken();
+            if (token) headers.Authorization = `Bearer ${token}`;
+
+            const response = await fetch(`${config.apiBase}/chat/stream`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload),
+                signal: controller.signal,
+            });
+
+            if (response.status === 401) {
+                if (!refreshed && (await refreshAccessToken())) {
+                    refreshed = true;
+                    continue;
+                }
+                redirectToLogin("expired");
+            }
+
+            if (!response.ok || !response.body) {
+                const data = await parseBody(response);
+                const detail = extractDetail(data);
+                // An unknown route (older backend) answers 404 "Not Found" or 405.
+                if (response.status === 405 || (response.status === 404 && detail === "Not Found") || (response.ok && !response.body)) {
+                    throw new ApiError("Streaming is not available.", { status: response.status, code: "stream_unsupported" });
+                }
+                throw new ApiError(detail || friendlyStatus(response.status), { status: response.status, detail: data });
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let finished = false;
+
+            const handle = (line) => {
+                if (!line.trim()) return;
+                let event;
+                try {
+                    event = JSON.parse(line);
+                } catch {
+                    return;
+                }
+                if (event.type === "error") {
+                    throw new ApiError(event.message || "The server ran into an error.", { code: "stream_error" });
+                }
+                if (event.type === "done") finished = true;
+                onEvent?.(event);
+            };
+
+            // eslint-disable-next-line no-constant-condition
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                arm();
+                buffer += decoder.decode(value, { stream: true });
+                let nl;
+                while ((nl = buffer.indexOf("\n")) >= 0) {
+                    const line = buffer.slice(0, nl);
+                    buffer = buffer.slice(nl + 1);
+                    handle(line);
+                }
+            }
+            handle(buffer + decoder.decode());
+
+            if (!finished) {
+                throw new ApiError("The connection closed before the answer was finished.", { code: "network" });
+            }
+            return;
+        } catch (err) {
+            if (err instanceof ApiError) throw err;
+            if (signal?.aborted) throw new ApiError("Request cancelled.", { code: "aborted", cause: err });
+            if (timedOut) {
+                throw new ApiError("The request timed out. The backend may be busy or waking up.", { code: "timeout", cause: err });
+            }
+            throw new ApiError("Can't reach the backend. Check your connection or try again shortly.", { code: "network", cause: err });
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", onAbort);
+        }
+    }
+}
+
 export const api = {
     health: (opts) => request("/health", { timeout: 15000, retries: 0, ...opts }),
+    me: () => request("/me"),
 
     // Collections
     listCollections: () => request("/collections"),
@@ -201,6 +347,7 @@ export const api = {
     // Chat
     chat: (payload, { signal } = {}) =>
         request("/chat", { method: "POST", body: payload, timeout: config.chatTimeoutMs, signal }),
+    chatStream,
 
     uploadDocuments,
 };

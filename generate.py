@@ -310,19 +310,7 @@ def generate_chat_response(
 # RAG GENERATION
 # ==================================================
 
-def generate_rag_response(
-    query: str,
-    history: str,
-    retrieval_results,
-):
-
-    context, source_mapping = (
-        build_context(
-            retrieval_results
-        )
-    )
-
-    prompt = f"""
+RAG_PROMPT = """
 You are a research assistant.
 
 Use ONLY the provided sources.
@@ -353,6 +341,41 @@ Question:
 
 Answer:
 """
+
+
+def build_rag_prompt(
+    query: str,
+    history: str,
+    retrieval_results,
+):
+
+    context, source_mapping = (
+        build_context(
+            retrieval_results
+        )
+    )
+
+    prompt = RAG_PROMPT.format(
+        history=history,
+        context=context,
+        query=query,
+    )
+
+    return prompt, source_mapping
+
+
+def generate_rag_response(
+    query: str,
+    history: str,
+    retrieval_results,
+):
+
+    prompt, source_mapping = build_rag_prompt(
+        query,
+        history,
+        retrieval_results,
+    )
+
     llm_start = time.perf_counter()
     response = (
 
@@ -561,6 +584,143 @@ def generate_answer(
 
         "routing_metrics":
         route_result,
+    }
+
+
+# ==================================================
+# STREAMING ENTRYPOINT
+# ==================================================
+
+def stream_llm(
+    prompt: str,
+    temperature: float,
+):
+    """Yields pieces of the model's answer as they are generated."""
+
+    stream = (
+        get_client()
+        .chat
+        .completions
+        .create(
+            model=MODEL_NAME,
+            temperature=temperature,
+            messages=[{"role": "user", "content": prompt}],
+            stream=True,
+        )
+    )
+
+    try:
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            text = chunk.choices[0].delta.content
+            if text:
+                yield text
+    finally:
+        # Stops the upstream request if the client went away early.
+        stream.close()
+
+
+def generate_answer_stream(
+
+    query: str,
+
+    collection_name: str,
+
+    chat_history: list = None,
+
+    dense_k: int = 20,
+
+    bm25_k: int = 20,
+
+    rerank_candidates: int = 20,
+
+    final_k: int = 5,
+):
+    """
+    Same pipeline as generate_answer, but yields events as it goes:
+
+    {"type": "stage", "stage": "routing" | "retrieving" | "generating"}
+    {"type": "meta", "route", "sources", "retrieval_metrics", "routing_metrics"}
+    {"type": "delta", "text": "..."}            (many)
+    {"type": "done", "answer", "retrieval_metrics"}
+    """
+
+    if chat_history is None:
+        chat_history = []
+
+    history = format_history(chat_history)
+
+    yield {"type": "stage", "stage": "routing"}
+
+    route_result = decide_route(
+        query=query,
+        history=history,
+    )
+    route = route_result["route"]
+
+    if route == "CHAT":
+        prompt = query
+        temperature = 0.3
+        sources = []
+        retrieval_metrics = {}
+    else:
+        yield {"type": "stage", "stage": "retrieving"}
+
+        standalone_query = rewrite_query(
+            query,
+            chat_history,
+        )
+
+        retrieval_response = retrieve_hybrid(
+            query=standalone_query,
+            collection_name=collection_name,
+            dense_k=dense_k,
+            bm25_k=bm25_k,
+            rerank_candidates=rerank_candidates,
+            final_k=final_k,
+        )
+
+        retrieval_metrics = retrieval_response["metrics"]
+
+        prompt, sources = build_rag_prompt(
+            query,
+            history,
+            retrieval_response["results"],
+        )
+        temperature = 0
+
+    yield {
+        "type": "meta",
+        "route": route,
+        "sources": sources,
+        "retrieval_metrics": retrieval_metrics,
+        "routing_metrics": route_result,
+    }
+
+    yield {"type": "stage", "stage": "generating"}
+
+    llm_start = time.perf_counter()
+    parts = []
+
+    for text in stream_llm(prompt, temperature):
+        parts.append(text)
+        yield {"type": "delta", "text": text}
+
+    if route != "CHAT":
+        llm_ms = round(
+            (time.perf_counter() - llm_start) * 1000,
+            2,
+        )
+        retrieval_metrics["llm_ms"] = llm_ms
+        retrieval_metrics["total_ms"] = (
+            retrieval_metrics.get("total_ms", 0) + llm_ms
+        )
+
+    yield {
+        "type": "done",
+        "answer": "".join(parts),
+        "retrieval_metrics": retrieval_metrics,
     }
 
 

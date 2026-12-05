@@ -183,6 +183,94 @@ async function ensureSession() {
     return data.session_id;
 }
 
+function updateMessage(id, patch) {
+    store.set((s) => ({ messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
+}
+
+// Older backends have no /chat/stream; remember that and use /chat directly.
+let streamingSupported = true;
+
+/**
+ * Streams the answer into a live assistant message. Text is flushed to the
+ * store at most every ~50ms so long answers don't re-render on every token.
+ * Returns the finished message, or throws (with any partial text attached to
+ * the error as `partialId`).
+ */
+async function streamAnswer(payload, { signal, startedAt, settings, sessionId }) {
+    const id = newMessageId();
+    let created = false;
+    let text = "";
+    let meta = {};
+    let flushTimer = null;
+
+    const stillHere = () => store.get().currentSessionId === sessionId;
+
+    const flush = () => {
+        flushTimer = null;
+        if (!stillHere()) return;
+        if (!created) {
+            created = true;
+            appendMessage({
+                id,
+                role: "assistant",
+                content: text,
+                status: "streaming",
+                sources: meta.sources || [],
+                route: meta.route ?? null,
+                metrics: meta.retrieval_metrics || {},
+                routing: meta.routing_metrics || {},
+                settings,
+            });
+            store.set((s) => ({ pending: s.pending && { ...s.pending, streaming: true }, selectedMessageId: id, highlightSource: null }));
+        } else {
+            updateMessage(id, { content: text });
+        }
+    };
+
+    try {
+        await api.chatStream(payload, {
+            signal,
+            onEvent(event) {
+                if (event.type === "stage") {
+                    store.set((s) => ({ pending: s.pending && { ...s.pending, stage: event.stage } }));
+                } else if (event.type === "meta") {
+                    meta = event;
+                } else if (event.type === "delta") {
+                    text += event.text || "";
+                    if (!flushTimer) flushTimer = setTimeout(flush, created ? 50 : 0);
+                } else if (event.type === "done") {
+                    meta = { ...meta, retrieval_metrics: event.retrieval_metrics || meta.retrieval_metrics };
+                }
+            },
+        });
+    } catch (err) {
+        clearTimeout(flushTimer);
+        if (text && stillHere()) {
+            if (!created) flush();
+            updateMessage(id, { content: text, status: "done", interrupted: err.isAbort ? "Stopped" : err.message });
+            err.partialId = id;
+        }
+        throw err;
+    }
+
+    clearTimeout(flushTimer);
+    const final = {
+        content: text || "_No response was returned._",
+        status: "done",
+        sources: meta.sources || [],
+        route: meta.route ?? null,
+        metrics: meta.retrieval_metrics || {},
+        routing: meta.routing_metrics || {},
+        clientMs: Math.round(performance.now() - startedAt),
+    };
+    if (!stillHere()) return null;
+    if (!created) {
+        flush();
+    }
+    updateMessage(id, final);
+    return id;
+}
+
 /**
  * Sends a question. When `retryOf` is given the failed assistant message is
  * replaced instead of adding a new user message.
@@ -213,7 +301,20 @@ export async function sendMessage(query, { retryOf } = {}) {
         store.set((s) => ({ pending: s.pending && { ...s.pending, sessionId } }));
 
         const settings = { ...store.get().retrieval };
-        const data = await api.chat({ session_id: sessionId, query: text, ...settings }, { signal: controller.signal });
+        const payload = { session_id: sessionId, query: text, ...settings };
+
+        if (streamingSupported) {
+            try {
+                const id = await streamAnswer(payload, { signal: controller.signal, startedAt, settings, sessionId });
+                if (id) store.set({ selectedMessageId: id, highlightSource: null });
+                return;
+            } catch (err) {
+                if (err.code !== "stream_unsupported") throw err;
+                streamingSupported = false;
+            }
+        }
+
+        const data = await api.chat(payload, { signal: controller.signal });
         if (store.get().currentSessionId !== sessionId) return;
 
         const msg = {
@@ -232,6 +333,7 @@ export async function sendMessage(query, { retryOf } = {}) {
         store.set({ selectedMessageId: msg.id, highlightSource: null });
     } catch (err) {
         if (sessionId !== null && store.get().currentSessionId !== sessionId) return;
+        if (err.partialId) return; // partial answer is shown with its own note
         appendMessage({
             id: newMessageId(),
             role: "assistant",

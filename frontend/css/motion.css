@@ -1,0 +1,302 @@
+/* ==========================================================================
+   Motion layer
+   Spring-like easing, soft blur-in entrances, staggered lists and a
+   circular theme switch. Everything here is decoration: with
+   prefers-reduced-motion it all switches off (see the end of the file).
+   ========================================================================== */
+
+:root {
+    --spring: cubic-bezier(0.22, 1, 0.36, 1);       /* fast start, long soft settle */
+    --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* slight overshoot */
+    --dur-enter: 520ms;
+}
+
+@keyframes enter-up {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); filter: blur(6px); }
+    to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+@keyframes enter-left {
+    from { opacity: 0; transform: translateX(-8px); filter: blur(4px); }
+    to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+@keyframes enter-right {
+    from { opacity: 0; transform: translateX(12px); filter: blur(4px); }
+    to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+@keyframes pop-in {
+    from { opacity: 0; transform: scale(0.6); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes text-shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+}
+
+@keyframes caret-breathe {
+    0%, 100% { opacity: 1; transform: scaleY(1); }
+    50% { opacity: 0.25; transform: scaleY(0.8); }
+}
+
+@keyframes shine {
+    from { transform: translateX(-120%) skewX(-20deg); }
+    to { transform: translateX(220%) skewX(-20deg); }
+}
+
+/* ------------------------------ Messages --------------------------------- */
+.msg {
+    animation: enter-up var(--dur-enter) var(--spring) both;
+}
+
+.msg--user {
+    transform-origin: right bottom;
+}
+
+/* A finished answer replaces its streaming node: no second entrance. */
+.msg--settled {
+    animation: none;
+}
+
+.msg--settled .msg__meta {
+    animation: enter-up 420ms var(--spring) both;
+}
+
+/* Thinking: the stage label shimmers instead of sitting still */
+.thinking__stage {
+    background: linear-gradient(90deg, var(--text-muted) 0%, var(--text-muted) 35%, var(--text) 50%, var(--text-muted) 65%, var(--text-muted) 100%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: text-shimmer 2.2s linear infinite;
+}
+
+/* Streaming caret: a soft breathing bar instead of a hard blink */
+.prose--streaming > :is(p, h1, h2, h3, h4, blockquote):last-child::after,
+.prose--streaming > :is(ul, ol):last-child > li:last-child::after,
+.prose--streaming:empty::after {
+    width: 3px;
+    margin-left: 4px;
+    border-radius: 2px;
+    background: var(--accent-grad, var(--accent));
+    box-shadow: 0 0 10px var(--accent-ring);
+    animation: caret-breathe 1.1s ease-in-out infinite;
+}
+
+.cite {
+    transition: background var(--dur-base), color var(--dur-base), box-shadow var(--dur-base), transform 260ms var(--spring-pop);
+}
+
+.cite:hover {
+    transform: translateY(-1px) scale(1.08);
+}
+
+/* ------------------------------ Empty state ------------------------------ */
+.empty > * {
+    animation: enter-up 700ms var(--spring) both;
+}
+
+.empty > :nth-child(2) { animation-delay: 60ms; }
+.empty > :nth-child(3) { animation-delay: 120ms; }
+.empty > :nth-child(4) { animation-delay: 180ms; }
+
+.suggestion {
+    animation: enter-up 640ms var(--spring) both;
+    transition: border-color 260ms, background 260ms, box-shadow 360ms var(--spring), transform 360ms var(--spring);
+}
+
+.suggestion:nth-child(1) { animation-delay: 220ms; }
+.suggestion:nth-child(2) { animation-delay: 280ms; }
+.suggestion:nth-child(3) { animation-delay: 340ms; }
+.suggestion:nth-child(4) { animation-delay: 400ms; }
+
+.suggestion:active {
+    transform: translateY(0) scale(0.985);
+}
+
+/* -------------------------------- Sidebar -------------------------------- */
+.sidebar--intro .nav-list > *,
+.sidebar--intro .session-list .nav-item {
+    animation: enter-left 480ms var(--spring) both;
+}
+
+.sidebar--intro .nav-list > :nth-child(2) { animation-delay: 40ms; }
+.sidebar--intro .nav-list > :nth-child(3) { animation-delay: 80ms; }
+.sidebar--intro .nav-list > :nth-child(4) { animation-delay: 120ms; }
+.sidebar--intro .nav-list > :nth-child(n + 5) { animation-delay: 160ms; }
+
+.nav-item {
+    transition: background 240ms var(--spring), color 240ms, box-shadow 240ms;
+}
+
+.nav-item__link .icon {
+    transition: transform 320ms var(--spring), color 240ms;
+}
+
+.nav-item:hover .nav-item__link .icon {
+    transform: translateX(2px);
+}
+
+/* -------------------------------- Drawers -------------------------------- */
+.app {
+    transition: grid-template-columns 560ms var(--spring);
+}
+
+.sidebar,
+.inspector {
+    transition: transform 520ms var(--spring), opacity 300ms;
+}
+
+.scrim {
+    transition: opacity 400ms var(--spring), backdrop-filter 400ms;
+}
+
+/* --------------------------- Inspector panels ---------------------------- */
+.tab-panel {
+    animation: enter-right 460ms var(--spring) both;
+}
+
+.tab {
+    transition: background 320ms var(--spring), color 200ms, box-shadow 320ms var(--spring), transform 200ms;
+}
+
+.tab:active {
+    transform: scale(0.96);
+}
+
+.source-card {
+    transition: border-color 260ms, box-shadow 360ms var(--spring), transform 360ms var(--spring), background 260ms;
+}
+
+.source-list--enter .source-card {
+    animation: enter-up 540ms var(--spring) both;
+}
+
+.source-list--enter .source-card:nth-child(2) { animation-delay: 50ms; }
+.source-list--enter .source-card:nth-child(3) { animation-delay: 100ms; }
+.source-list--enter .source-card:nth-child(4) { animation-delay: 150ms; }
+.source-list--enter .source-card:nth-child(5) { animation-delay: 200ms; }
+.source-list--enter .source-card:nth-child(n + 6) { animation-delay: 250ms; }
+
+.source-card__text {
+    transition: color 260ms;
+}
+
+.source-list--enter .score__fill {
+    transform-origin: left;
+    animation: grow-x 900ms var(--spring) 200ms both;
+}
+
+/* -------------------------------- Buttons -------------------------------- */
+.btn,
+.icon-btn,
+.send-btn,
+.chip {
+    transition: background 220ms, border-color 220ms, color 220ms, box-shadow 320ms var(--spring), transform 260ms var(--spring), filter 220ms;
+}
+
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.chip:active {
+    transform: scale(0.96);
+}
+
+.btn--primary {
+    position: relative;
+    overflow: hidden;
+}
+
+.btn--primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 40%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+    transform: translateX(-120%) skewX(-20deg);
+    pointer-events: none;
+}
+
+.btn--primary:hover:not(:disabled)::after {
+    animation: shine 900ms var(--spring);
+}
+
+.send-btn:hover:not(:disabled) {
+    transform: translateY(-1px) scale(1.05);
+}
+
+.send-btn .icon {
+    transition: transform 380ms var(--spring-pop), opacity 200ms;
+}
+
+.send-btn[data-mode="stop"] .icon--stop {
+    animation: pop-in 360ms var(--spring-pop) both;
+}
+
+/* ------------------------------- Composer -------------------------------- */
+.composer__box {
+    transition: border-color 300ms, box-shadow 500ms var(--spring), transform 500ms var(--spring);
+}
+
+.composer__box:focus-within {
+    transform: translateY(-2px);
+}
+
+/* ------------------------------ Popovers --------------------------------- */
+.cite-popover,
+.menu {
+    animation: enter-up 300ms var(--spring) both;
+}
+
+/* ------------------------- Dialogs and login ---------------------------- */
+dialog.dialog[open] {
+    animation: enter-up 420ms var(--spring) both;
+}
+
+.auth__brand,
+.auth__card {
+    animation: enter-up 700ms var(--spring) both;
+}
+
+.auth__card {
+    animation-delay: 90ms;
+}
+
+.auth__form:not([hidden]) {
+    animation: enter-right 420ms var(--spring) both;
+}
+
+/* ----------------------------- Theme switch ------------------------------ */
+/* The new theme grows out of the toggle as a circle (View Transitions). */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+    animation: theme-reveal 700ms var(--spring) both;
+}
+
+@keyframes theme-reveal {
+    from { clip-path: circle(0 at var(--vt-x, 50%) var(--vt-y, 50%)); }
+    to { clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 50%) var(--vt-y, 50%)); }
+}
+
+/* ---------------------------- Reduced motion ----------------------------- */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 1ms !important;
+        animation-delay: 0ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 1ms !important;
+    }
+
+    ::view-transition-new(root) {
+        animation: none;
+    }
+}

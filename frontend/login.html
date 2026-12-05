@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Log in — VirenRAGLab</title>
+    <meta name="description" content="Log in or create an account to chat with your PDF collections.">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#08090C" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#F1F0EC" media="(prefers-color-scheme: light)">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta name="robots" content="noindex">
+
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap" rel="stylesheet">
+
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem("vrl.theme");
+                if (!t) t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+                document.documentElement.setAttribute("data-theme", t);
+            } catch (e) { /* storage unavailable */ }
+        })();
+    </script>
+
+    <link rel="stylesheet" href="css/tokens.css">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/components.css">
+    <link rel="stylesheet" href="css/auth.css">
+    <link rel="stylesheet" href="css/theme.css">
+    <link rel="stylesheet" href="css/motion.css">
+
+    <script src="vendor/supabase/supabase.js"></script>
+    <script src="config.js"></script>
+    <script type="module" src="js/login.js"></script>
+</head>
+<body class="auth-page">
+    <main class="auth">
+        <a class="auth__brand" href="./" aria-label="VirenRAGLab home">
+            <img src="assets/logo-96.png" width="44" height="44" alt="">
+            <span class="auth__brand-name">VirenRAGLab</span>
+            <span class="auth__brand-tag">Experiment · Evaluate · Enrich</span>
+        </a>
+
+        <section class="auth__card" aria-live="polite">
+            <p class="auth__notice" id="auth-notice" role="status" hidden></p>
+
+            <!-- Log in -->
+            <form class="auth__form" id="form-login" data-mode="login" novalidate hidden>
+                <h1 class="auth__title">Log in</h1>
+                <p class="auth__subtitle">Welcome back. Log in to see your collections and chats.</p>
+                <div class="field">
+                    <label class="field__label" for="login-email">Email</label>
+                    <input class="input" id="login-email" name="email" type="email" autocomplete="email" required>
+                </div>
+                <div class="field">
+                    <div class="auth__label-row">
+                        <label class="field__label" for="login-password">Password</label>
+                        <a href="?mode=forgot" data-mode-link="forgot" class="auth__link-sm">Forgot password?</a>
+                    </div>
+                    <input class="input" id="login-password" name="password" type="password" autocomplete="current-password" required>
+                </div>
+                <p class="field__error auth__error" data-error hidden></p>
+                <button class="btn btn--primary btn--block auth__submit" type="submit">Log in</button>
+                <p class="auth__switch">New here? <a href="?mode=register" data-mode-link="register">Create an account</a></p>
+                <div class="auth__divider" role="separator"><span>or</span></div>
+                <button class="btn btn--secondary btn--block" type="button" data-guest-btn>Continue as guest</button>
+                <p class="auth__guest-hint">Try it without an email. Guests can upload up to 3 PDFs, and their work stays in this browser until they create an account.</p>
+            </form>
+
+            <!-- Register -->
+            <form class="auth__form" id="form-register" data-mode="register" novalidate hidden>
+                <h1 class="auth__title">Create an account</h1>
+                <p class="auth__subtitle">Your collections and chats are private to your account.</p>
+                <div class="field">
+                    <label class="field__label" for="register-email">Email</label>
+                    <input class="input" id="register-email" name="email" type="email" autocomplete="email" required>
+                </div>
+                <div class="field">
+                    <label class="field__label" for="register-password">Password</label>
+                    <input class="input" id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" required aria-describedby="register-password-hint">
+                    <span class="field__hint" id="register-password-hint">At least 8 characters.</span>
+                </div>
+                <div class="field">
+                    <label class="field__label" for="register-confirm">Confirm password</label>
+                    <input class="input" id="register-confirm" name="confirm" type="password" autocomplete="new-password" required>
+                </div>
+                <p class="field__error auth__error" data-error hidden></p>
+                <button class="btn btn--primary btn--block auth__submit" type="submit">Create account</button>
+                <p class="auth__switch">Already have an account? <a href="?mode=login" data-mode-link="login">Log in</a></p>
+                <div class="auth__divider" role="separator"><span>or</span></div>
+                <button class="btn btn--secondary btn--block" type="button" data-guest-btn>Continue as guest</button>
+            </form>
+
+            <!-- Guest: turn the guest account into a real one, keeping its data -->
+            <form class="auth__form" id="form-upgrade" data-mode="upgrade" novalidate hidden>
+                <h1 class="auth__title">Create your account</h1>
+                <p class="auth__subtitle">Your guest collections and chats move to your new account. Enter your email and we'll send a link to confirm it, then you'll choose a password.</p>
+                <div class="field">
+                    <label class="field__label" for="upgrade-email">Email</label>
+                    <input class="input" id="upgrade-email" name="email" type="email" autocomplete="email" required>
+                </div>
+                <p class="field__error auth__error" data-error hidden></p>
+                <button class="btn btn--primary btn--block auth__submit" type="submit">Send confirmation link</button>
+                <p class="auth__switch"><a href="./">Back to the app</a> · <a href="?mode=login" data-mode-link="login">Log in to another account</a></p>
+            </form>
+
+            <!-- Forgot password -->
+            <form class="auth__form" id="form-forgot" data-mode="forgot" novalidate hidden>
+                <h1 class="auth__title">Reset your password</h1>
+                <p class="auth__subtitle">Enter your email and we'll send you a link to set a new password.</p>
+                <div class="field">
+                    <label class="field__label" for="forgot-email">Email</label>
+                    <input class="input" id="forgot-email" name="email" type="email" autocomplete="email" required>
+                </div>
+                <p class="field__error auth__error" data-error hidden></p>
+                <button class="btn btn--primary btn--block auth__submit" type="submit">Send reset link</button>
+                <p class="auth__switch"><a href="?mode=login" data-mode-link="login">Back to log in</a></p>
+            </form>
+
+            <!-- Set a new password (from the reset email) -->
+            <form class="auth__form" id="form-reset" data-mode="reset" novalidate hidden>
+                <h1 class="auth__title" id="reset-title">Set a new password</h1>
+                <p class="auth__subtitle" id="reset-subtitle">Choose a new password for your account.</p>
+                <div class="field">
+                    <label class="field__label" for="reset-password">New password</label>
+                    <input class="input" id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+                    <span class="field__hint">At least 8 characters.</span>
+                </div>
+                <div class="field">
+                    <label class="field__label" for="reset-confirm">Confirm new password</label>
+                    <input class="input" id="reset-confirm" name="confirm" type="password" autocomplete="new-password" required>
+                </div>
+                <p class="field__error auth__error" data-error hidden></p>
+                <button class="btn btn--primary btn--block auth__submit" type="submit">Save password</button>
+            </form>
+
+            <!-- Check your email -->
+            <div class="auth__form" id="panel-check-email" data-mode="check-email" hidden>
+                <h1 class="auth__title">Check your email</h1>
+                <p class="auth__subtitle" id="check-email-text">We sent you a link. Open it on this device to continue.</p>
+                <button class="btn btn--secondary btn--block" type="button" id="resend-btn" hidden>Resend confirmation email</button>
+                <p class="auth__switch"><a href="?mode=login" data-mode-link="login">Back to log in</a></p>
+            </div>
+        </section>
+
+        <noscript>
+            <p class="auth__notice">VirenRAGLab requires JavaScript to log in.</p>
+        </noscript>
+    </main>
+</body>
+</html>

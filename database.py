@@ -12,6 +12,7 @@ Local development: without DATABASE_URL, a SQLite file is used.
 
 import json
 import os
+import re
 from datetime import datetime
 
 from dotenv import load_dotenv
@@ -24,6 +25,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import (
     Session,
@@ -97,11 +100,26 @@ def get_db():
 # COLLECTIONS
 # --------------------------------------------------
 
+def make_store_name(user_id: str, name: str) -> str:
+    """Qdrant collection name for a user's collection."""
+    owner = re.sub(r"[^a-zA-Z0-9]", "", user_id)[:32] or "anon"
+    return f"u_{owner}__{name}"
+
+
 class Collection(Base):
     __tablename__ = "collections"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_collection_user_name"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, nullable=False, index=True)
+    # Supabase user id (the JWT "sub") of the owner.
+    user_id = Column(String, nullable=True, index=True)
+    # Name shown to the user. Unique per user, not across the app.
+    name = Column(String, nullable=False, index=True)
+    # Name of the Qdrant collection holding the vectors. Includes the owner
+    # so two users can both have a collection called "notes".
+    store_name = Column(String, nullable=True, unique=True)
     description = Column(Text, nullable=True)
     # Legacy column (was a local PDF folder). Kept for schema compatibility.
     chunk_dir = Column(String, nullable=False, default="")
@@ -177,7 +195,39 @@ class Message(Base):
 # DB INIT
 # --------------------------------------------------
 
+def _upgrade_legacy_schema():
+    """
+    Brings a database created before login existed up to date. Old rows have
+    no owner, so they stay in the table but are not shown to anyone.
+    """
+    inspector = inspect(engine)
+    if "collections" not in inspector.get_table_names():
+        return
+    columns = {c["name"] for c in inspector.get_columns("collections")}
+    with engine.begin() as conn:
+        if "user_id" not in columns:
+            conn.execute(text("ALTER TABLE collections ADD COLUMN user_id VARCHAR"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_collections_user_id ON collections (user_id)"))
+            print("Database: added collections.user_id")
+        if "store_name" not in columns:
+            conn.execute(text("ALTER TABLE collections ADD COLUMN store_name VARCHAR"))
+            print("Database: added collections.store_name")
+        # Collection names used to be unique across the whole app. Replace
+        # that with uniqueness per user.
+        conn.execute(text("DROP INDEX IF EXISTS ix_collections_name"))
+        if not IS_SQLITE:
+            conn.execute(text("ALTER TABLE collections DROP CONSTRAINT IF EXISTS collections_name_key"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_collections_name ON collections (name)"))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_collection_user_name_idx ON collections (user_id, name)"
+        ))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_collections_store_name ON collections (store_name)"
+        ))
+
+
 def init_db():
+    _upgrade_legacy_schema()
     Base.metadata.create_all(bind=engine)
     print("Database initialized.")
 
@@ -185,13 +235,15 @@ def init_db():
 # COLLECTION HELPERS
 # --------------------------------------------------
 
-def create_collection_record(db: Session, name: str, chunk_dir: str = "", description: str = None):
-    existing = db.query(Collection).filter(Collection.name == name).first()
+def create_collection_record(db: Session, user_id: str, name: str, chunk_dir: str = "", description: str = None):
+    existing = get_collection(db, name, user_id)
     if existing:
         return existing
 
     collection = Collection(
+        user_id=user_id,
         name=name,
+        store_name=make_store_name(user_id, name),
         chunk_dir=chunk_dir,
         description=description,
     )
@@ -200,11 +252,21 @@ def create_collection_record(db: Session, name: str, chunk_dir: str = "", descri
     db.refresh(collection)
     return collection
 
-def get_collection(db: Session, collection_name: str):
-    return db.query(Collection).filter(Collection.name == collection_name).first()
+def get_collection(db: Session, collection_name: str, user_id: str):
+    """The user's collection with this name, or None."""
+    return (
+        db.query(Collection)
+        .filter(Collection.name == collection_name, Collection.user_id == user_id)
+        .first()
+    )
 
-def list_collections(db: Session):
-    return db.query(Collection).order_by(Collection.created_at.desc()).all()
+def list_collections(db: Session, user_id: str):
+    return (
+        db.query(Collection)
+        .filter(Collection.user_id == user_id)
+        .order_by(Collection.created_at.desc())
+        .all()
+    )
 
 def delete_collection_records(db: Session, collection: Collection):
     """Deletes a collection with its documents, sessions and messages."""
@@ -256,12 +318,24 @@ def create_chat_session(db: Session, collection_id: int, title: str = "New Chat"
     db.refresh(session)
     return session
 
-def get_chat_session(db: Session, session_id: int):
+def get_chat_session(db: Session, session_id: int, user_id: str):
+    """The chat session if it belongs to one of the user's collections, else None."""
     return (
         db.query(ChatSession)
+        .join(Collection, ChatSession.collection_id == Collection.id)
         .options(joinedload(ChatSession.collection))
-        .filter(ChatSession.id == session_id)
+        .filter(ChatSession.id == session_id, Collection.user_id == user_id)
         .first()
+    )
+
+def list_chat_sessions(db: Session, user_id: str):
+    return (
+        db.query(ChatSession)
+        .join(Collection, ChatSession.collection_id == Collection.id)
+        .options(joinedload(ChatSession.collection))
+        .filter(Collection.user_id == user_id)
+        .order_by(ChatSession.updated_at.desc())
+        .all()
     )
 
 def get_session_messages(db: Session, session_id: int):
