@@ -3,6 +3,7 @@
  */
 import { store } from "./store.js";
 import { requireUser, signOut } from "./auth.js";
+import { confirmDialog } from "./ui/dialog.js";
 import * as actions from "./actions.js";
 import { toast } from "./ui/toast.js";
 import { initShell, shell } from "./features/shell.js";
@@ -40,7 +41,7 @@ function wireActions() {
                 openUploadDialog();
                 break;
             case "sign-out":
-                signOut();
+                confirmSignOut();
                 break;
             default:
         }
@@ -102,11 +103,38 @@ function initGlobalErrorHandling() {
     });
 }
 
+let isGuest = false;
+
+/** Guests can't log back in, so warn before their work is left behind. */
+async function confirmSignOut() {
+    if (isGuest) {
+        const ok = await confirmDialog({
+            title: "Leave guest session?",
+            description:
+                "Guests can't log back in. Your collections and chats will be lost unless you create an account first.",
+            confirmLabel: "Log out anyway",
+            danger: true,
+        });
+        if (!ok) return;
+    }
+    signOut();
+}
+
 function showAccount(user) {
-    const email = user.email || "Signed in";
-    document.getElementById("account-email").textContent = email;
-    document.getElementById("account-email").title = email;
-    document.getElementById("account-avatar").textContent = email.charAt(0).toUpperCase();
+    isGuest = Boolean(user.is_anonymous);
+    // A guest who asked to create an account has an email waiting to be
+    // confirmed (new_email) but is still a guest until they open the link.
+    const label = isGuest ? "Guest" : user.email || "Signed in";
+    const title = isGuest
+        ? user.new_email
+            ? `Guest. Confirm ${user.new_email} to finish creating your account.`
+            : "Guest. Create an account to keep your work."
+        : label;
+    document.getElementById("account-email").textContent = label;
+    document.getElementById("account-email").title = title;
+    document.getElementById("account-avatar").textContent = label.charAt(0).toUpperCase();
+    document.getElementById("account-upgrade").hidden = !isGuest;
+    store.set({ isGuest });
 }
 
 async function init() {

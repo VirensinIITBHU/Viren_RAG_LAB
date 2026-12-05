@@ -1,6 +1,11 @@
 /**
- * Login page: log in, create an account, forgot password and set a new
- * password. Talks to Supabase Auth directly; the backend is not involved.
+ * Login page: log in, create an account, continue as guest, turn a guest into
+ * a real account, forgot password and set a new password. Talks to Supabase
+ * Auth directly; the backend is not involved.
+ *
+ * Guests are Supabase anonymous users: a real user id (so their data is
+ * private to them) with no email. "Create your account" links an email to
+ * that same user, so collections and chats carry over.
  */
 import { getClient, isConfigured, pageUrl } from "./auth.js";
 
@@ -13,6 +18,7 @@ const notice = document.getElementById("auth-notice");
 
 let mode = "login";
 let pendingEmail = "";
+let isGuest = false;
 
 // ---------------------------------------------------------------- helpers
 
@@ -33,6 +39,9 @@ function showNotice(text, type = "info") {
 }
 
 function setMode(next, { push = false } = {}) {
+    // A guest creating an account keeps their data: link an email instead.
+    if (next === "register" && isGuest) next = "upgrade";
+    if (next === "upgrade" && !isGuest) next = "register";
     mode = next;
     document.querySelectorAll("[data-mode]").forEach((el) => {
         el.hidden = el.dataset.mode !== next;
@@ -43,6 +52,7 @@ function setMode(next, { push = false } = {}) {
         register: "Create an account",
         forgot: "Reset your password",
         reset: "Set a new password",
+        upgrade: "Create your account",
         "check-email": "Check your email",
     }[next] + " — VirenRAGLab";
     if (push) {
@@ -88,6 +98,12 @@ function friendly(error) {
         return "Too many attempts. Please wait a minute and try again.";
     }
     if (code === "same_password") return "Choose a password different from your current one.";
+    if (code === "anonymous_provider_disabled" || msg.includes("anonymous sign-ins are disabled")) {
+        return "Guest access isn't turned on yet. Please create an account instead.";
+    }
+    if (code === "email_exists" || msg.includes("already been registered")) {
+        return "An account with this email already exists. Log in to it instead (your guest work stays in the guest account).";
+    }
     if (msg.includes("failed to fetch") || msg.includes("network")) {
         return "Can't reach the login service. Check your connection and try again.";
     }
@@ -185,6 +201,49 @@ function wireForms(sb) {
         );
     });
 
+    document.querySelectorAll("[data-guest-btn]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+            const form = btn.closest("form");
+            formError(form, "");
+            btn.disabled = true;
+            btn.setAttribute("aria-busy", "true");
+            const { error } = await sb.auth.signInAnonymously();
+            btn.disabled = false;
+            btn.setAttribute("aria-busy", "false");
+            if (error) {
+                formError(form, friendly(error));
+                return;
+            }
+            goToApp();
+        })
+    );
+
+    document.getElementById("form-upgrade").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const { email } = readCredentials(form);
+        if (!EMAIL_RE.test(email)) {
+            formError(form, "Enter a valid email address.");
+            return;
+        }
+        formError(form, "");
+        setBusy(form, true);
+        // Supabase only allows a password once the email is confirmed, so the
+        // link brings the user back here to choose one.
+        const { error } = await sb.auth.updateUser(
+            { email },
+            { emailRedirectTo: pageUrl("login.html", { mode: "set-password" }) }
+        );
+        setBusy(form, false);
+        if (error) {
+            formError(form, friendly(error));
+            return;
+        }
+        showCheckEmail(
+            `We sent a confirmation link to ${email}. Open it to finish creating your account. Until then you can keep using the app as a guest.`
+        );
+    });
+
     document.getElementById("form-forgot").addEventListener("submit", async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -254,6 +313,7 @@ async function init() {
     // Links from Supabase emails come back here with the result in the URL.
     const linkError = hashParams.get("error_description") || params.get("error_description");
     const isRecovery = params.get("mode") === "reset" || hashParams.get("type") === "recovery";
+    const isSetPassword = params.get("mode") === "set-password";
 
     const sb = getClient({ detectSessionInUrl: true });
     wireForms(sb);
@@ -265,6 +325,7 @@ async function init() {
     // Waits until any token in the URL has been read.
     const { data } = await sb.auth.getSession();
     const session = data.session;
+    isGuest = Boolean(session?.user?.is_anonymous);
 
     if (linkError) {
         setMode("login", { push: true });
@@ -282,6 +343,32 @@ async function init() {
         return;
     }
 
+    if (isSetPassword) {
+        if (session && !isGuest) {
+            // A guest just confirmed their email: now they choose a password.
+            document.getElementById("reset-title").textContent = "Choose a password";
+            document.getElementById("reset-subtitle").textContent =
+                "Your email is confirmed. Choose a password so you can log in from any device.";
+            setMode("reset");
+            document.title = "Choose a password — VirenRAGLab";
+        } else {
+            setMode(isGuest ? "upgrade" : "login", { push: true });
+            showNotice("That link has expired or was already used. Please try again.", "error");
+        }
+        return;
+    }
+
+    const requested = params.get("mode");
+
+    if (session && isGuest) {
+        // Guests may come here to create an account or switch to a real one.
+        setMode(["login", "register", "upgrade", "forgot"].includes(requested) ? requested : "upgrade");
+        if (mode === "login") {
+            showNotice("You're using a guest account. If you log in to another account, your guest work stays behind.", "info");
+        }
+        return;
+    }
+
     if (session) {
         goToApp();
         return;
@@ -291,7 +378,6 @@ async function init() {
     if (reason === "signed-out") showNotice("You've been logged out.", "success");
     if (reason === "expired") showNotice("Your session expired. Please log in again.", "info");
 
-    const requested = params.get("mode");
     setMode(["login", "register", "forgot"].includes(requested) ? requested : "login");
 }
 

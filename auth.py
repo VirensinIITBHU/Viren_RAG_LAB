@@ -67,6 +67,9 @@ else:
 class CurrentUser:
     id: str
     email: str | None = None
+    # True for guests (Supabase anonymous sign-ins). They get their own data
+    # like everyone else, with smaller limits (see upload.py).
+    is_anonymous: bool = False
 
 
 _bearer = HTTPBearer(auto_error=False)
@@ -105,7 +108,11 @@ def _user_from_claims(claims: dict) -> CurrentUser:
     user_id = claims.get("sub")
     if not user_id:
         raise _unauthorized()
-    return CurrentUser(id=str(user_id), email=claims.get("email"))
+    return CurrentUser(
+        id=str(user_id),
+        email=claims.get("email") or None,
+        is_anonymous=claims.get("is_anonymous") is True,
+    )
 
 
 def _verify_asymmetric(token: str, alg: str) -> CurrentUser:
@@ -168,7 +175,11 @@ def _verify_remote(token: str) -> CurrentUser:
     except (urllib.error.URLError, TimeoutError):
         raise HTTPException(status_code=503, detail="Can't reach the login service. Try again shortly.")
 
-    user = CurrentUser(id=str(body["id"]), email=body.get("email"))
+    user = CurrentUser(
+        id=str(body["id"]),
+        email=body.get("email") or None,
+        is_anonymous=body.get("is_anonymous") is True,
+    )
     if len(_remote_cache) > 1000:
         _remote_cache.clear()
     _remote_cache[key] = (user, now + _REMOTE_CACHE_SECONDS)
