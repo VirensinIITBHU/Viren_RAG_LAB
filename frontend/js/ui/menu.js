@@ -18,8 +18,9 @@ function closeActive({ restoreFocus = true } = {}) {
 
 /**
  * @param {HTMLElement} trigger
- * @param {Array<{label: string, hint?: string, icon?: string, danger?: boolean, checked?: boolean, onSelect: () => void}>} items
- *   Items with `checked` set (true or false) form a pick-one list.
+ * @param {Array<{label?: string, heading?: string, hint?: string, icon?: string, danger?: boolean, checked?: boolean, onSelect: () => void}>} items
+ *   Items with `checked` set (true or false) form a pick-one list. An item `{heading: "…"}`
+ *   is a small non-clickable label that starts a group.
  */
 export function openMenu(trigger, items) {
     if (active?.trigger === trigger) {
@@ -32,12 +33,12 @@ export function openMenu(trigger, items) {
         "div",
         { class: "menu", role: "menu" },
         items.map((item) =>
-            h(
+            item.heading ? h("div", { class: "menu__heading", role: "presentation", text: item.heading }) : h(
                 "button",
                 {
                     type: "button",
-                    role: item.checked === undefined ? "menuitem" : "menuitemradio",
-                    "aria-checked": item.checked === undefined ? undefined : String(item.checked),
+                    role: typeof item.checked === "boolean" ? "menuitemradio" : "menuitem",
+                    "aria-checked": typeof item.checked === "boolean" ? String(item.checked) : undefined,
                     class: ["menu__item", item.danger && "menu__item--danger"],
                     tabIndex: -1,
                     onClick: (e) => {
@@ -101,5 +102,5 @@ export function openMenu(trigger, items) {
         },
     };
     trigger.setAttribute("aria-expanded", "true");
-    (buttons.find((b) => b.getAttribute("aria-checked") === "true") || buttons[0])?.focus();
+    (el.querySelector('[aria-checked="true"]') || buttons[0])?.focus();
 }

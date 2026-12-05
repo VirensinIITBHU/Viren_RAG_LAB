@@ -368,6 +368,15 @@
     outline: none;
 }
 
+.menu__item[aria-checked="true"] {
+    font-weight: 500;
+}
+
+.menu__item .menu__check {
+    margin-left: auto;
+    color: var(--accent);
+}
+
 .menu__item--danger,
 .menu__item--danger .icon {
     color: var(--danger);

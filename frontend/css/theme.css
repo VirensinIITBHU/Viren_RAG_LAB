@@ -525,9 +525,19 @@ input[type="range"]::-webkit-slider-thumb {
     margin-left: auto;
 }
 
-/* Theme menu (palette button in the sidebar footer) */
-.sidebar__style {
-    margin-left: auto;
+/* Theme menu: "Mode" and "Style" groups */
+.menu__heading {
+    padding: 8px 10px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text-3, var(--text-2));
+}
+.menu__heading:not(:first-child) {
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
 }
 
 .menu__text {
