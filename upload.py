@@ -17,6 +17,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from auth import CurrentUser, get_current_user
+
 from database import (
     add_document,
     create_collection_record,
@@ -78,10 +80,10 @@ def ingest_files(db: Session, collection, files: list[UploadFile]):
             return [], skipped, {"message": "No new files uploaded"}
 
         embed_result = embed_collection(
-            collection_name=collection.name,
+            collection_name=collection.store_name,
             pdf_directory=str(staging),
         )
-        invalidate_collection_cache(collection.name)
+        invalidate_collection_cache(collection.store_name)
 
         per_document = embed_result.get("per_document", {})
         for name in staged:
@@ -102,7 +104,8 @@ def ingest_files(db: Session, collection, files: list[UploadFile]):
 def upload_documents(
     collection_name: str = Form(...),
     files: list[UploadFile] = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """Creates a new collection from uploaded PDFs."""
     if not files:
@@ -110,10 +113,10 @@ def upload_documents(
 
     collection_name = sanitize_collection_name(collection_name)
 
-    if get_collection(db, collection_name):
+    if get_collection(db, collection_name, user.id):
         raise HTTPException(status_code=409, detail=f"Collection {collection_name} already exists")
 
-    collection = create_collection_record(db=db, name=collection_name)
+    collection = create_collection_record(db=db, user_id=user.id, name=collection_name)
 
     new_files, skipped, embed_result = ingest_files(db, collection, files)
 
@@ -131,10 +134,11 @@ def upload_documents(
 def add_documents_to_collection(
     collection_name: str,
     files: list[UploadFile] = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """Adds PDFs to an existing collection (already-present files are skipped)."""
-    collection = get_collection(db, sanitize_collection_name(collection_name))
+    collection = get_collection(db, sanitize_collection_name(collection_name), user.id)
 
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")

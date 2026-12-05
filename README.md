@@ -188,7 +188,20 @@ OPEN_ROUTER_KEY=your_key
 QDRANT_URL=your_qdrant_url
 
 QDRANT_API_KEY=your_qdrant_api_key
+
+# App database (Supabase Postgres: Connect > Session pooler). Without it, a
+# local SQLite file is used, which a Hugging Face Space wipes on restart.
+DATABASE_URL=postgresql://...
+
+# Login (Supabase Auth). Every API call except /health needs a logged-in user.
+SUPABASE_URL=https://<project-ref>.supabase.co
+
+# Only for local development: skip login and act as one "local-dev" user.
+# AUTH_DISABLED=1
 ```
+
+Each user only sees their own collections and chats. Vectors for a user's
+collection are stored in a Qdrant collection named `u_<user id>__<name>`.
 
 ### Run Backend
 

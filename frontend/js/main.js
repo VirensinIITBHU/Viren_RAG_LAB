@@ -2,6 +2,7 @@
  * VirenRAGLab frontend entry point.
  */
 import { store } from "./store.js";
+import { requireUser, signOut } from "./auth.js";
 import * as actions from "./actions.js";
 import { toast } from "./ui/toast.js";
 import { initShell, shell } from "./features/shell.js";
@@ -37,6 +38,9 @@ function wireActions() {
                 break;
             case "upload":
                 openUploadDialog();
+                break;
+            case "sign-out":
+                signOut();
                 break;
             default:
         }
@@ -98,7 +102,19 @@ function initGlobalErrorHandling() {
     });
 }
 
-function init() {
+function showAccount(user) {
+    const email = user.email || "Signed in";
+    document.getElementById("account-email").textContent = email;
+    document.getElementById("account-email").title = email;
+    document.getElementById("account-avatar").textContent = email.charAt(0).toUpperCase();
+}
+
+async function init() {
+    // Nothing loads until we know who is using the app.
+    const user = await requireUser();
+    showAccount(user);
+    document.documentElement.removeAttribute("data-auth");
+
     initGlobalErrorHandling();
     initShell({ onNewChat: startNewChat, onFocusComposer: focusComposer });
     initSidebar();

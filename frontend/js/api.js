@@ -4,8 +4,11 @@
  * - Every request has a timeout (AbortController) and can be cancelled.
  * - Idempotent GETs are retried with exponential backoff (HF Spaces cold starts).
  * - Errors are normalised into ApiError with a human-readable message.
+ * - Every request carries the logged-in user's access token. A 401 triggers
+ *   one token refresh and retry; if that fails, the user is sent to log in.
  */
 import { config } from "./config.js";
+import { getAccessToken, redirectToLogin, refreshAccessToken } from "./auth.js";
 
 export class ApiError extends Error {
     /**
@@ -38,7 +41,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function friendlyStatus(status) {
     if (status === 400 || status === 422) return "The request was invalid.";
-    if (status === 401 || status === 403) return "You are not allowed to do that.";
+    if (status === 401) return "Your session has expired. Please log in again.";
+    if (status === 403) return "You are not allowed to do that.";
     if (status === 404) return "The requested resource was not found.";
     if (status === 409) return "That already exists.";
     if (status === 413) return "The upload is too large for the server.";
@@ -77,6 +81,7 @@ async function parseBody(response) {
 async function request(path, { method = "GET", body, timeout = config.requestTimeoutMs, signal, retries } = {}) {
     const maxRetries = retries ?? (method === "GET" ? 2 : 0);
     let attempt = 0;
+    let refreshed = false;
 
     // eslint-disable-next-line no-constant-condition
     while (true) {
@@ -91,6 +96,8 @@ async function request(path, { method = "GET", body, timeout = config.requestTim
 
         try {
             const init = { method, signal: controller.signal, headers: { Accept: "application/json" } };
+            const token = await getAccessToken();
+            if (token) init.headers.Authorization = `Bearer ${token}`;
             if (body !== undefined) {
                 init.headers["Content-Type"] = "application/json";
                 init.body = JSON.stringify(body);
@@ -98,6 +105,14 @@ async function request(path, { method = "GET", body, timeout = config.requestTim
 
             const response = await fetch(`${config.apiBase}${path}`, init);
             const data = await parseBody(response);
+
+            if (response.status === 401 && path !== "/health") {
+                if (!refreshed && (await refreshAccessToken())) {
+                    refreshed = true;
+                    continue;
+                }
+                redirectToLogin("expired");
+            }
 
             if (!response.ok) {
                 const retryable = response.status >= 502 && response.status <= 504;
@@ -145,7 +160,22 @@ const seg = (value) => encodeURIComponent(String(value));
  * @param {File[]} files
  * @param {{onProgress?: (fraction: number) => void, onUploaded?: () => void, signal?: AbortSignal}} [opts]
  */
-function uploadDocuments(collection, files, { onProgress, onUploaded, signal } = {}) {
+async function uploadDocuments(collection, files, opts = {}) {
+    const token = await getAccessToken();
+    try {
+        return await sendUpload(collection, files, token, opts);
+    } catch (err) {
+        if (err.status !== 401) throw err;
+        const fresh = await refreshAccessToken();
+        if (!fresh) {
+            redirectToLogin("expired");
+            throw err;
+        }
+        return sendUpload(collection, files, fresh, opts);
+    }
+}
+
+function sendUpload(collection, files, token, { onProgress, onUploaded, signal } = {}) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const form = new FormData();
@@ -156,6 +186,7 @@ function uploadDocuments(collection, files, { onProgress, onUploaded, signal } =
         xhr.timeout = config.uploadTimeoutMs;
         xhr.responseType = "json";
         xhr.setRequestHeader("Accept", "application/json");
+        if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
         xhr.upload.addEventListener("progress", (e) => {
             if (e.lengthComputable) onProgress?.(e.loaded / e.total);
@@ -182,6 +213,7 @@ function uploadDocuments(collection, files, { onProgress, onUploaded, signal } =
 
 export const api = {
     health: (opts) => request("/health", { timeout: 15000, retries: 0, ...opts }),
+    me: () => request("/me"),
 
     // Collections
     listCollections: () => request("/collections"),
