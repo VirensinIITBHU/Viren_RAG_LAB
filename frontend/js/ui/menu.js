@@ -18,7 +18,8 @@ function closeActive({ restoreFocus = true } = {}) {
 
 /**
  * @param {HTMLElement} trigger
- * @param {Array<{label: string, icon?: string, danger?: boolean, onSelect: () => void}>} items
+ * @param {Array<{label: string, hint?: string, icon?: string, danger?: boolean, checked?: boolean, onSelect: () => void}>} items
+ *   Items with `checked` set (true or false) form a pick-one list.
  */
 export function openMenu(trigger, items) {
     if (active?.trigger === trigger) {
@@ -35,7 +36,8 @@ export function openMenu(trigger, items) {
                 "button",
                 {
                     type: "button",
-                    role: "menuitem",
+                    role: item.checked === undefined ? "menuitem" : "menuitemradio",
+                    "aria-checked": item.checked === undefined ? undefined : String(item.checked),
                     class: ["menu__item", item.danger && "menu__item--danger"],
                     tabIndex: -1,
                     onClick: (e) => {
@@ -45,7 +47,8 @@ export function openMenu(trigger, items) {
                     },
                 },
                 item.icon ? icon(item.icon) : null,
-                item.label
+                item.hint ? h("span", { class: "menu__text" }, h("span", { text: item.label }), h("span", { class: "menu__hint", text: item.hint })) : item.label,
+                item.checked ? icon("check", "menu__check") : null
             )
         )
     );
@@ -98,5 +101,5 @@ export function openMenu(trigger, items) {
         },
     };
     trigger.setAttribute("aria-expanded", "true");
-    buttons[0]?.focus();
+    (buttons.find((b) => b.getAttribute("aria-checked") === "true") || buttons[0])?.focus();
 }

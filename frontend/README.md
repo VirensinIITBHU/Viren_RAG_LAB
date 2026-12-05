@@ -31,6 +31,16 @@ In the Supabase dashboard, set Authentication > URL Configuration > Site URL to
 the deployed frontend, and add `<frontend>/login.html` to the redirect URLs so
 confirmation and reset emails come back to the login page.
 
+## Themes
+
+The look is set by `css/tokens.css`, `css/theme.css` (the default "Aurora" theme) and
+`css/motion.css` (animations, switched off with prefers-reduced-motion). The palette
+button in the sidebar footer lets each user pick another theme; it loads one extra
+file from `css/themes/` and remembers the choice in the browser (`vrl.style`).
+Light and dark mode work with every theme. To add a theme, add a file there and an
+entry to `STYLES` in `js/features/shell.js` and to the boot scripts in `index.html`
+and `login.html`.
+
 ## Run locally
 
 ```bash

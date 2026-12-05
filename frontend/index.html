@@ -38,6 +38,22 @@
     <link rel="stylesheet" href="css/components.css">
     <link rel="stylesheet" href="css/theme.css">
     <link rel="stylesheet" href="css/motion.css">
+    <!-- Apply the theme picked in the theme menu (Aurora, the default, needs no extra file) -->
+    <script>
+        (function () {
+            try {
+                var s = localStorage.getItem("vrl.style");
+                if (s && /^(graphite|frost|nebula|paper)$/.test(s)) {
+                    var l = document.createElement("link");
+                    l.rel = "stylesheet";
+                    l.id = "style-theme";
+                    l.href = "css/themes/" + s + ".css";
+                    document.head.appendChild(l);
+                    document.documentElement.setAttribute("data-style", s);
+                }
+            } catch (e) { /* storage unavailable */ }
+        })();
+    </script>
 
     <!-- KaTeX (self-hosted, MIT) for rendering LaTeX math in answers -->
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
@@ -84,6 +100,7 @@
             <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
             <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
             <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+            <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 11.996 2z"/></symbol>
             <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
         </defs>
     </svg>
@@ -139,6 +156,9 @@
                     <span class="status__dot" data-state="connecting"></span>
                     <span class="status__label">Connecting…</span>
                 </div>
+                <button class="icon-btn sidebar__style" data-action="pick-style" aria-label="Choose a theme" aria-haspopup="menu" aria-expanded="false" data-tooltip="Theme">
+                    <svg class="icon"><use href="#i-palette"/></svg>
+                </button>
                 <button class="icon-btn" data-action="toggle-theme" aria-label="Toggle color theme" data-tooltip="Toggle theme">
                     <svg class="icon icon--theme-dark"><use href="#i-moon"/></svg>
                     <svg class="icon icon--theme-light"><use href="#i-sun"/></svg>

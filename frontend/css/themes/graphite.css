@@ -1,0 +1,41 @@
+/* Theme "Graphite" — monochrome, razor-thin lines, Geist type. Loaded after motion.css when picked in the theme menu. */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400;500&display=swap");
+:root { --font-sans: "Geist", "Inter", ui-sans-serif, system-ui, sans-serif; --font-mono: "Geist Mono", ui-monospace, monospace; }
+:root, [data-theme="dark"] {
+    --app-bg: #000000; --bg: #0A0A0A; --surface-1: #111111; --surface-2: #161616; --surface-3: #1F1F1F; --surface-4: #2A2A2A;
+    --border: #1F1F1F; --border-strong: #2E2E2E; --highlight: transparent;
+    --text: #EDEDED; --text-secondary: #A1A1A1; --text-muted: #8A8A8A;
+    --accent: #EDEDED; --accent-hover: #FFFFFF; --accent-fg: #0A0A0A;
+    --accent-soft: rgba(255,255,255,0.08); --accent-softer: rgba(255,255,255,0.04); --accent-ring: rgba(255,255,255,0.28);
+    --accent-grad: linear-gradient(#EDEDED, #EDEDED);
+    --accent-text-grad: linear-gradient(180deg, #FFFFFF 0%, #8F8F8F 100%);
+    --aurora-1: rgba(255,255,255,0.035); --aurora-2: transparent;
+    --shadow-glow: 0 0 0 1px rgba(255,255,255,0.1); --shadow-lg: 0 0 0 1px #1A1A1A; --shadow-md: 0 8px 30px rgba(0,0,0,0.6);
+    --glass: rgba(255,255,255,0.03); --glass-strong: rgba(10,10,10,0.92);
+}
+[data-theme="light"] {
+    --app-bg: #FAFAFA; --bg: #FFFFFF; --surface-1: #FFFFFF; --surface-2: #F5F5F5; --surface-3: #EBEBEB; --surface-4: #DEDEDE;
+    --border: #EAEAEA; --border-strong: #D6D6D6; --highlight: transparent;
+    --text: #0A0A0A; --text-secondary: #555555; --text-muted: #6E6E6E;
+    --accent: #0A0A0A; --accent-hover: #2A2A2A; --accent-fg: #FFFFFF;
+    --accent-soft: rgba(0,0,0,0.06); --accent-softer: rgba(0,0,0,0.03); --accent-ring: rgba(0,0,0,0.2);
+    --accent-grad: linear-gradient(#0A0A0A, #0A0A0A);
+    --accent-text-grad: linear-gradient(180deg, #0A0A0A 0%, #6E6E6E 100%);
+    --aurora-1: transparent; --aurora-2: transparent;
+    --shadow-glow: none; --shadow-lg: 0 0 0 1px #EAEAEA, 0 4px 24px rgba(0,0,0,0.04); --shadow-md: 0 8px 30px rgba(0,0,0,0.08);
+    --glass: rgba(0,0,0,0.025); --glass-strong: rgba(255,255,255,0.94);
+}
+.btn--primary, .send-btn:not(:disabled) { color: var(--accent-fg); }
+.btn, .icon-btn, .tab, .tabs, .chip { border-radius: 8px; }
+.composer__box { border-radius: 12px; }
+.main { border-radius: 12px; }
+.empty__title { font-weight: 600; letter-spacing: -0.045em; }
+.msg--user .msg__bubble { background: var(--surface-2); border-color: var(--border); border-radius: 12px; }
+.source-card__num, .account__avatar { background: var(--surface-3); color: var(--text); box-shadow: none; }
+.cite { background: var(--surface-3); color: var(--text); }
+.cite:hover, .cite[data-active="true"] { background: var(--text); color: var(--bg); box-shadow: none; }
+.nav-item[aria-current="true"]::before { background: var(--text); box-shadow: none; }
+.brand__logo, .msg__avatar, .empty__logo, .auth__brand img { box-shadow: 0 0 0 1px var(--border-strong); }
+.empty__logo { box-shadow: 0 0 0 1px var(--border-strong), 0 0 80px 10px rgba(255,255,255,0.05); }
+.prose li::marker { color: var(--text-muted); }
+.chip--accent { background: var(--surface-2); color: var(--text); border-color: var(--border); }

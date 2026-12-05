@@ -1,0 +1,43 @@
+/* Theme "Paper" — editorial, calm, near-monochrome. Loaded after motion.css when picked in the theme menu. */
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap");
+
+:root, [data-theme="dark"] {
+    --app-bg: #111110; --bg: #161615; --surface-1: #1B1B19; --surface-2: #20201E; --surface-3: #282826; --surface-4: #32322F;
+    --border: rgba(255,255,240,0.08); --border-strong: rgba(255,255,240,0.14);
+    --text: #EDEBE6; --text-secondary: #ABA8A0; --text-muted: #85827A;
+    --accent: #E8743B; --accent-soft: rgba(232,116,59,0.13); --accent-softer: rgba(232,116,59,0.06);
+    --accent-grad: linear-gradient(#EDEBE6, #EDEBE6); --accent-fg: #161615;
+    --accent-text-grad: linear-gradient(#EDEBE6, #EDEBE6);
+    --aurora-1: transparent; --aurora-2: transparent;
+    --shadow-glow: none; --shadow-lg: 0 0 0 1px rgba(255,255,240,0.06); --shadow-md: 0 1px 2px rgba(0,0,0,.4);
+    --glass: rgba(255,255,240,0.03); --highlight: transparent;
+}
+[data-theme="light"] {
+    --app-bg: #F4F1EA; --bg: #FBFAF6; --surface-1: #F7F5EF; --surface-2: #F0EDE5; --surface-3: #E7E3D9; --surface-4: #DAD5C9;
+    --border: rgba(40,32,20,0.10); --border-strong: rgba(40,32,20,0.18);
+    --text: #1C1A16; --text-secondary: #57524A; --text-muted: #6F6A60;
+    --accent: #C2551F; --accent-soft: rgba(194,85,31,0.10); --accent-softer: rgba(194,85,31,0.05);
+    --accent-grad: linear-gradient(#1C1A16, #1C1A16); --accent-fg: #FBFAF6;
+    --accent-text-grad: linear-gradient(#1C1A16, #1C1A16);
+    --aurora-1: transparent; --aurora-2: transparent;
+    --shadow-glow: none; --shadow-lg: 0 0 0 1px rgba(40,32,20,0.06); --shadow-md: 0 1px 2px rgba(40,32,20,.06);
+    --glass: rgba(40,32,20,0.03); --highlight: transparent;
+}
+.btn--primary, .send-btn:not(:disabled) { color: var(--accent-fg); }
+.send-btn:not(:disabled) { background: var(--text); }
+.send-btn, .btn, .icon-btn, .tabs, .tab, .chip, .cite { border-radius: 8px; }
+.composer__box, .main, .auth__card, dialog.dialog { border-radius: 14px; }
+.empty__title, .auth__title, .auth__brand-name {
+    font-family: "Instrument Serif", Georgia, serif; font-weight: 400; letter-spacing: -0.01em;
+}
+.empty__title { font-size: clamp(2.2rem, 1.6rem + 2vw, 3.2rem); font-style: italic; }
+.auth__title { font-size: 2.2rem; }
+.msg--user .msg__bubble { background: var(--surface-2); border-color: var(--border); border-radius: 14px; }
+.source-card__num, .account__avatar { background: var(--surface-3); color: var(--text); box-shadow: none; }
+.cite { background: transparent; border: 1px solid var(--accent-soft); color: var(--accent); }
+.cite:hover, .cite[data-active="true"] { background: var(--accent); color: #fff; box-shadow: none; }
+.score__fill { background: var(--accent); }
+.nav-item[aria-current="true"]::before { background: var(--accent); box-shadow: none; }
+.empty__logo { animation: none; box-shadow: 0 0 0 1px var(--border-strong); }
+.brand__logo, .msg__avatar, .auth__brand img { box-shadow: 0 0 0 1px var(--border-strong); }
+.prose { font-size: 1rem; }

@@ -1,0 +1,25 @@
+/* Theme "Nebula" — bold, deep indigo with violet-to-cyan gradients. Loaded after motion.css when picked in the theme menu. */
+:root, [data-theme="dark"] {
+    --app-bg: #070714; --bg: #0C0C1D; --surface-1: #121227; --surface-2: #17172F; --surface-3: #1E1E3A; --surface-4: #282848;
+    --border: rgba(160,150,255,0.10); --border-strong: rgba(160,150,255,0.18);
+    --text: #EEEDFF; --text-secondary: #ABA9CC; --text-muted: #8784AE;
+    --accent: #9D8CFF; --accent-hover: #B3A6FF; --accent-soft: rgba(157,140,255,0.16); --accent-softer: rgba(157,140,255,0.08); --accent-ring: rgba(157,140,255,0.5);
+    --accent-grad: linear-gradient(135deg, #7C5CFF 0%, #5B8CFF 55%, #22D3EE 100%);
+    --accent-text-grad: linear-gradient(100deg, #FFFFFF 0%, #C9C0FF 45%, #5EE6F7 100%);
+    --aurora-1: rgba(124, 92, 255, 0.22); --aurora-2: rgba(34, 211, 238, 0.12);
+    --shadow-glow: 0 8px 30px -6px rgba(124, 92, 255, 0.65);
+    --glass: rgba(30, 30, 62, 0.5); --glass-strong: rgba(16,16,36,0.92);
+}
+[data-theme="light"] {
+    --app-bg: #EEEDFB; --bg: #FFFFFF; --surface-1: #FAFAFF; --surface-2: #F3F2FD; --surface-3: #E9E7FA; --surface-4: #DCD9F3;
+    --border: rgba(60,40,160,0.09); --border-strong: rgba(60,40,160,0.16);
+    --text: #17153A; --text-secondary: #4D4A72; --text-muted: #67648C;
+    --accent: #6447F0; --accent-hover: #7A61F5; --accent-soft: rgba(100,71,240,0.10); --accent-softer: rgba(100,71,240,0.05); --accent-ring: rgba(100,71,240,0.4);
+    --accent-grad: linear-gradient(135deg, #7C5CFF 0%, #4F7BFF 55%, #06B6D4 100%);
+    --accent-text-grad: linear-gradient(100deg, #17153A 0%, #4B36C9 50%, #0891B2 100%);
+    --aurora-1: rgba(124, 92, 255, 0.18); --aurora-2: rgba(6, 182, 212, 0.12);
+    --shadow-glow: 0 8px 24px -8px rgba(100, 71, 240, 0.55);
+}
+.brand__logo, .msg__avatar, .empty__logo, .auth__brand img { box-shadow: 0 0 0 1px var(--border-strong), 0 0 40px 2px var(--aurora-1); }
+.main { box-shadow: var(--shadow-lg), 0 0 0 1px var(--border), 0 0 80px -30px var(--accent-ring); }
+.score__fill { background: var(--accent-grad); }
