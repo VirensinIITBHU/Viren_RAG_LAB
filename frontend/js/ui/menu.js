@@ -18,7 +18,8 @@ function closeActive({ restoreFocus = true } = {}) {
 
 /**
  * @param {HTMLElement} trigger
- * @param {Array<{label: string, icon?: string, danger?: boolean, onSelect: () => void}>} items
+ * @param {Array<{label: string, icon?: string, danger?: boolean, checked?: boolean, onSelect: () => void}>} items
+ *   Items with a boolean `checked` render as a single-choice (radio) group.
  */
 export function openMenu(trigger, items) {
     if (active?.trigger === trigger) {
@@ -35,7 +36,8 @@ export function openMenu(trigger, items) {
                 "button",
                 {
                     type: "button",
-                    role: "menuitem",
+                    role: typeof item.checked === "boolean" ? "menuitemradio" : "menuitem",
+                    "aria-checked": typeof item.checked === "boolean" ? String(item.checked) : undefined,
                     class: ["menu__item", item.danger && "menu__item--danger"],
                     tabIndex: -1,
                     onClick: (e) => {
@@ -45,7 +47,8 @@ export function openMenu(trigger, items) {
                     },
                 },
                 item.icon ? icon(item.icon) : null,
-                item.label
+                item.label,
+                item.checked ? icon("check", "menu__check") : null
             )
         )
     );
@@ -98,5 +101,5 @@ export function openMenu(trigger, items) {
         },
     };
     trigger.setAttribute("aria-expanded", "true");
-    buttons[0]?.focus();
+    (el.querySelector('[aria-checked="true"]') || buttons[0])?.focus();
 }

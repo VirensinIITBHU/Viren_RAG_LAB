@@ -1,11 +1,63 @@
 /** App shell: responsive drawers, theme, and global keyboard shortcuts. */
 import { storage } from "../ui/format.js";
+import { openMenu } from "../ui/menu.js";
 
 const app = document.getElementById("app");
 const desktopMq = window.matchMedia("(min-width: 1280px)");
 const mobileMq = window.matchMedia("(max-width: 899px)");
 
 let lastFocus = null;
+
+/* --------------------------------- Theme --------------------------------- */
+
+const THEME_KEY = "vrl.theme"; // "light" | "dark" | "system" (raw string, read by index.html)
+const systemLightMq = window.matchMedia("(prefers-color-scheme: light)");
+const THEMES = [
+    { value: "light", label: "Light", icon: "sun" },
+    { value: "dark", label: "Dark", icon: "moon" },
+    { value: "system", label: "System", icon: "monitor" },
+];
+
+function getThemePref() {
+    try {
+        const v = localStorage.getItem(THEME_KEY);
+        return v === "light" || v === "dark" ? v : "system";
+    } catch {
+        return "system";
+    }
+}
+
+function applyTheme(pref = getThemePref()) {
+    const resolved = pref === "system" ? (systemLightMq.matches ? "light" : "dark") : pref;
+    document.documentElement.dataset.theme = resolved;
+    const label = THEMES.find((t) => t.value === pref)?.label ?? "System";
+    document.querySelectorAll('[data-action="theme-menu"]').forEach((b) => {
+        b.setAttribute("aria-label", `Theme: ${label}. Change theme`);
+        if (b.dataset.tooltip !== undefined) b.dataset.tooltip = `Theme: ${label}`;
+    });
+}
+
+function setThemePref(pref) {
+    try {
+        localStorage.setItem(THEME_KEY, pref);
+    } catch {
+        /* storage unavailable: still apply for this visit */
+    }
+    applyTheme(pref);
+}
+
+function openThemeMenu(trigger) {
+    const current = getThemePref();
+    openMenu(
+        trigger,
+        THEMES.map((t) => ({
+            label: t.label,
+            icon: t.icon,
+            checked: t.value === current,
+            onSelect: () => setThemePref(t.value),
+        }))
+    );
+}
 
 function setInspector(open) {
     app.dataset.inspector = open ? "open" : "closed";
@@ -46,16 +98,7 @@ export const shell = {
         shell.closeSidebar();
         if (!desktopMq.matches) setInspector(false);
     },
-    toggleTheme() {
-        const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-        document.documentElement.dataset.theme = next;
-        // Stored raw (not JSON) because the inline boot script in index.html reads it.
-        try {
-            localStorage.setItem("vrl.theme", next);
-        } catch {
-            /* ignore */
-        }
-    },
+    setTheme: setThemePref,
 };
 
 function applyResponsive() {
@@ -65,6 +108,11 @@ function applyResponsive() {
 }
 
 export function initShell({ onNewChat, onFocusComposer }) {
+    applyTheme();
+    // In "System" mode, follow the OS when it switches between light and dark.
+    systemLightMq.addEventListener("change", () => {
+        if (getThemePref() === "system") applyTheme("system");
+    });
     applyResponsive();
     desktopMq.addEventListener("change", applyResponsive);
     mobileMq.addEventListener("change", applyResponsive);
@@ -85,8 +133,9 @@ export function initShell({ onNewChat, onFocusComposer }) {
             case "close-overlays":
                 shell.closeOverlays();
                 break;
-            case "toggle-theme":
-                shell.toggleTheme();
+            case "theme-menu":
+                e.stopPropagation();
+                openThemeMenu(target);
                 break;
             default:
                 return;
