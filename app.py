@@ -15,6 +15,9 @@ import os
 import re
 import threading
 
+import httpx
+import httpcore
+from qdrant_client.http.exceptions import UnexpectedResponse
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -23,6 +26,11 @@ from sqlalchemy.orm import joinedload, Session
 from auth import CurrentUser, get_current_user
 from upload import router as upload_router
 from chat_stream import router as chat_stream_router
+from observability import router as observability_router
+from eval_api import router as eval_router
+from eval_runner import mark_interrupted_runs
+from llm import LLMError
+from schemas import ChatRequest, llm_api_key, resolve_request_llm
 from generate import generate_answer
 from retrieve import get_qdrant_client
 from retrieve_bm25 import invalidate_collection_cache
@@ -42,6 +50,8 @@ from database import (
     list_document_names,
     list_chat_sessions,
     make_store_name,
+    record_usage,
+    save_trace,
 )
 
 # ==================================================
@@ -97,23 +107,18 @@ def _warmup_models():
 @app.on_event("startup")
 def startup():
     init_db()
+    mark_interrupted_runs()
     threading.Thread(target=_warmup_models, daemon=True).start()
     print("FirstRAG API Started")
 
 app.include_router(upload_router, tags=["Upload"])
 app.include_router(chat_stream_router, tags=["Chat"])
+app.include_router(observability_router, tags=["Observability"])
+app.include_router(eval_router, tags=["Evaluation"])
 
 # ==================================================
 # REQUEST MODELS
 # ==================================================
-
-class ChatRequest(BaseModel):
-    session_id: int
-    query: str
-    dense_k: int = 20
-    bm25_k: int = 20
-    rerank_candidates: int = 20
-    final_k: int = 5
 
 class CreateSessionRequest(BaseModel):
     collection_name: str
@@ -336,7 +341,7 @@ def history(
 ):
     if not get_chat_session(db, session_id, user.id):
         raise HTTPException(status_code=404, detail="Session not found")
-    history_data = build_chat_history(db, session_id)
+    history_data = build_chat_history(db, session_id, user.id)
     return {
         "session_id": session_id,
         "messages": history_data,
@@ -351,14 +356,14 @@ def chat(
     request: ChatRequest,
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
+    api_key: str | None = Depends(llm_api_key),
 ):
+    llm = resolve_request_llm(request.llm, api_key)
+
     session = get_chat_session(db, request.session_id, user.id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # ----------------------------------
-    # AUTO RENAME "New Chat"
-    # ----------------------------------
     if session.title and session.title.strip().lower() == "new chat":
         update_session_title(
             db=db,
@@ -382,37 +387,56 @@ def chat(
             query=request.query,
             collection_name=collection.store_name,
             chat_history=chat_history,
-            dense_k=request.dense_k,
-            bm25_k=request.bm25_k,
-            rerank_candidates=request.rerank_candidates,
-            final_k=request.final_k,
+            llm=llm,
+            pipeline=request.pipeline_config(),
         )
-    except Exception:
+    except LLMError as e:
+        raise HTTPException(status_code=e.status, detail=e.message) from None
+    except (UnexpectedResponse, httpx.ConnectError, httpcore.ConnectError):
         import traceback
-        print("\n" + "=" * 80)
-        print("CHAT ERROR")
-        print("=" * 80)
         traceback.print_exc()
-        print("=" * 80 + "\n")
-        raise
+        raise HTTPException(
+            status_code=503,
+            detail="The vector database is currently overloaded or unreachable. Please try again."
+        ) from None
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"An error occurred during generation: {str(e)}"
+        ) from None
 
     answer = response["answer"]
-    sources_data = response.get("sources", []) # Get the sources
+    sources_data = response.get("sources", [])
 
-    add_message(
+    message = add_message(
         db=db,
         session_id=request.session_id,
         role="assistant",
         content=answer,
-        sources=json.dumps(sources_data) # <--- Convert to string and save!
+        sources=json.dumps(sources_data)
     )
 
+    trace = response.get("trace")
+    if trace is not None:
+        try:
+            save_trace(db, message.id, user.id, trace.to_json())
+            record_usage(db, user.id, "chat", trace.data.get("llm_calls"))
+        except Exception:  # noqa: BLE001 - never lose the answer over a trace
+            db.rollback()
+
     return {
+        "message_id": message.id,
         "answer": answer,
         "route": response.get("route"),
-        "sources": response.get("sources", []),
+        "sources": sources_data,
         "retrieval_metrics": response.get("retrieval_metrics", {}),
         "routing_metrics": response.get("routing_metrics", {}),
+        "usage": response.get("usage"),
+        "cost": response.get("cost"),
+        "llm": response.get("llm"),
+        "trace": trace.data if trace is not None else None,
         "session_title": session.title,
     }
 

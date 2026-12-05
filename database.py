@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from sqlalchemy import (
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -190,6 +191,123 @@ class Message(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     sources = Column(Text, nullable=True)  # JSON-encoded list
     session = relationship("ChatSession", back_populates="messages")
+    trace = relationship("TraceRecord", uselist=False, cascade="all, delete-orphan", back_populates="message")
+    feedback = relationship("MessageFeedback", cascade="all, delete-orphan", back_populates="message")
+
+# --------------------------------------------------
+# TRACES, FEEDBACK, USAGE
+# --------------------------------------------------
+
+class TraceRecord(Base):
+    """Full pipeline trace of one assistant answer (JSON, no credentials)."""
+
+    __tablename__ = "traces"
+
+    id = Column(Integer, primary_key=True, index=True)
+    message_id = Column(Integer, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    data = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    message = relationship("Message", back_populates="trace")
+
+
+class MessageFeedback(Base):
+    __tablename__ = "message_feedback"
+    __table_args__ = (UniqueConstraint("message_id", "user_id", name="uq_feedback_message_user"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    message_id = Column(Integer, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    rating = Column(Integer, nullable=False)  # +1 / -1
+    note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    message = relationship("Message", back_populates="feedback")
+
+
+class UsageEvent(Base):
+    """One LLM call: tokens and estimated cost (for usage/cost observability)."""
+
+    __tablename__ = "usage_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    kind = Column(String, nullable=False)  # chat | eval | judge | synth
+    call = Column(String, nullable=True)   # router | rewrite | generate | judge | synth
+    provider = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    prompt_tokens = Column(Integer, nullable=False, default=0)
+    completion_tokens = Column(Integer, nullable=False, default=0)
+    cost = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+# --------------------------------------------------
+# EVALUATION LAB
+# --------------------------------------------------
+
+class EvalSet(Base):
+    __tablename__ = "eval_sets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    items = relationship("EvalItem", cascade="all, delete-orphan", back_populates="eval_set", order_by="EvalItem.id")
+    runs = relationship("EvalRun", cascade="all, delete-orphan", back_populates="eval_set")
+
+
+class EvalItem(Base):
+    __tablename__ = "eval_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    set_id = Column(Integer, ForeignKey("eval_sets.id", ondelete="CASCADE"), nullable=False, index=True)
+    question = Column(Text, nullable=False)
+    expected_answer = Column(Text, nullable=True)
+    expected_chunk_ids = Column(Text, nullable=True)  # JSON list
+    expected_doc = Column(String, nullable=True)      # paper_name (PDF stem)
+    source = Column(String, nullable=False, default="manual")  # manual | synthetic | import
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    eval_set = relationship("EvalSet", back_populates="items")
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    set_id = Column(Integer, ForeignKey("eval_sets.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=True)
+    status = Column(String, nullable=False, default="queued")  # queued|running|done|failed|cancelled|interrupted
+    config = Column(Text, nullable=False)    # JSON: pipeline + llm.public() + judge.public()
+    summary = Column(Text, nullable=True)    # JSON aggregate metrics
+    progress = Column(Integer, nullable=False, default=0)
+    total = Column(Integer, nullable=False, default=0)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+
+    eval_set = relationship("EvalSet", back_populates="runs")
+    results = relationship("EvalResult", cascade="all, delete-orphan", back_populates="run", order_by="EvalResult.id")
+
+
+class EvalResult(Base):
+    __tablename__ = "eval_results"
+
+    id = Column(Integer, primary_key=True, index=True)
+    run_id = Column(Integer, ForeignKey("eval_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    item_id = Column(Integer, ForeignKey("eval_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    answer = Column(Text, nullable=True)
+    data = Column(Text, nullable=False)  # JSON: metrics, retrieved ids, usage, trace
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    run = relationship("EvalRun", back_populates="results")
 
 # --------------------------------------------------
 # DB INIT
@@ -274,11 +392,28 @@ def delete_collection_records(db: Session, collection: Collection):
         s.id for s in db.query(ChatSession.id).filter(ChatSession.collection_id == collection.id)
     ]
     if session_ids:
+        message_ids = db.query(Message.id).filter(Message.session_id.in_(session_ids))
+        db.query(TraceRecord).filter(TraceRecord.message_id.in_(message_ids)).delete(synchronize_session=False)
+        db.query(MessageFeedback).filter(MessageFeedback.message_id.in_(message_ids)).delete(synchronize_session=False)
         db.query(Message).filter(Message.session_id.in_(session_ids)).delete(synchronize_session=False)
         db.query(ChatSession).filter(ChatSession.id.in_(session_ids)).delete(synchronize_session=False)
+    for eval_set in db.query(EvalSet).filter(EvalSet.collection_id == collection.id).all():
+        delete_eval_set_records(db, eval_set, commit=False)
     db.query(Document).filter(Document.collection_id == collection.id).delete(synchronize_session=False)
     db.delete(collection)
     db.commit()
+
+def delete_eval_set_records(db: Session, eval_set, commit: bool = True):
+    """Deletes an eval set children-first (results, runs, items, set), so it
+    works the same with or without database-level cascades."""
+    run_ids = db.query(EvalRun.id).filter(EvalRun.set_id == eval_set.id)
+    db.query(EvalResult).filter(EvalResult.run_id.in_(run_ids)).delete(synchronize_session=False)
+    db.query(EvalRun).filter(EvalRun.set_id == eval_set.id).delete(synchronize_session=False)
+    db.query(EvalItem).filter(EvalItem.set_id == eval_set.id).delete(synchronize_session=False)
+    db.query(EvalSet).filter(EvalSet.id == eval_set.id).delete(synchronize_session=False)
+    db.expire_all()
+    if commit:
+        db.commit()
 
 # --------------------------------------------------
 # DOCUMENT HELPERS
@@ -384,16 +519,96 @@ def add_message(db: Session, session_id: int, role: str, content: str, sources: 
 # CHAT HISTORY FORMATTER
 # --------------------------------------------------
 
-def build_chat_history(db: Session, session_id: int):
+def build_chat_history(db: Session, session_id: int, user_id: str | None = None):
     messages = get_session_messages(db, session_id)
+    ids = [m.id for m in messages]
+    traced = set()
+    ratings = {}
+    if ids:
+        traced = {row.message_id for row in db.query(TraceRecord.message_id).filter(TraceRecord.message_id.in_(ids))}
+        if user_id:
+            ratings = {
+                row.message_id: row.rating
+                for row in db.query(MessageFeedback.message_id, MessageFeedback.rating).filter(
+                    MessageFeedback.message_id.in_(ids), MessageFeedback.user_id == user_id
+                )
+            }
     history = []
     for msg in messages:
         history.append({
+            "id": msg.id,
             "role": msg.role,
             "content": msg.content,
-            "sources": json.loads(msg.sources) if msg.sources else []
+            "sources": json.loads(msg.sources) if msg.sources else [],
+            "has_trace": msg.id in traced,
+            "feedback": ratings.get(msg.id),
         })
     return history
+
+# --------------------------------------------------
+# TRACE / FEEDBACK / USAGE HELPERS
+# --------------------------------------------------
+
+def save_trace(db: Session, message_id: int, user_id: str, trace_json: str):
+    db.add(TraceRecord(message_id=message_id, user_id=user_id, data=trace_json))
+    db.commit()
+
+
+def get_trace(db: Session, message_id: int, user_id: str):
+    return (
+        db.query(TraceRecord)
+        .filter(TraceRecord.message_id == message_id, TraceRecord.user_id == user_id)
+        .first()
+    )
+
+
+def get_owned_message(db: Session, message_id: int, user_id: str):
+    """A message, only if it belongs to one of the user's collections."""
+    return (
+        db.query(Message)
+        .join(ChatSession, Message.session_id == ChatSession.id)
+        .join(Collection, ChatSession.collection_id == Collection.id)
+        .filter(Message.id == message_id, Collection.user_id == user_id)
+        .first()
+    )
+
+
+def set_feedback(db: Session, message_id: int, user_id: str, rating: int, note: str | None):
+    row = (
+        db.query(MessageFeedback)
+        .filter(MessageFeedback.message_id == message_id, MessageFeedback.user_id == user_id)
+        .first()
+    )
+    if rating == 0:
+        if row:
+            db.delete(row)
+            db.commit()
+        return None
+    if row is None:
+        row = MessageFeedback(message_id=message_id, user_id=user_id, rating=rating)
+        db.add(row)
+    row.rating = rating
+    row.note = note
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    return row
+
+
+def record_usage(db: Session, user_id: str, kind: str, llm_calls: list):
+    """Stores one UsageEvent per LLM call from a trace's `llm_calls`."""
+    for call in llm_calls or []:
+        usage = call.get("usage") or {}
+        db.add(UsageEvent(
+            user_id=user_id,
+            kind=kind,
+            call=call.get("kind"),
+            provider=call.get("provider") or "unknown",
+            model=call.get("model") or "unknown",
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+            cost=call.get("cost"),
+        ))
+    db.commit()
 
 if __name__ == "__main__":
     init_db()

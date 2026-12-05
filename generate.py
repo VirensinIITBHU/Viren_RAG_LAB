@@ -7,71 +7,25 @@ Features
 --------
 ✓ Source Grounded Answers
 ✓ Citation Aware
-✓ Hybrid Retrieval Support
-✓ Follow-Up Handling
-✓ Query Rewriting
-✓ Groq LLM (configurable model)
-✓ Frontend Configurable Retrieval
-✓ Hallucination Guard
+✓ Modular Retrieval Pipeline (every stage can be switched on/off)
+✓ Follow-Up Handling / Query Rewriting
+✓ Plug-and-play LLM (Groq / OpenRouter, bring your own key)
+✓ Token usage + estimated cost per answer
+✓ Full pipeline traces
 ✓ FastAPI Ready
 """
 
-import os
 import time
 
 from dotenv import load_dotenv
-from openai import OpenAI
 
+from llm import LLMConfig, LLMError, complete, default_llm
+from llm import stream as llm_stream
+from pipeline import PipelineConfig, run_retrieval
 from router import decide_route
-from retrieve_reranked_hybrid import (
-    retrieve_hybrid,
-    format_sources,
-)
+from tracing import Trace
 
 load_dotenv()
-
-# ==================================================
-# CONFIG
-# ==================================================
-
-# Override without code changes via Space variables.
-MODEL_NAME = os.getenv(
-    "GROQ_MODEL",
-    "openai/gpt-oss-120b",
-)
-
-GROQ_BASE_URL = os.getenv(
-    "GROQ_BASE_URL",
-    "https://api.groq.com/openai/v1",
-)
-
-# ==================================================
-# GROQ CLIENT (OpenAI-compatible API)
-# ==================================================
-
-_client = None
-
-
-def get_client():
-
-    global _client
-
-    if _client is None:
-
-        api_key = os.getenv("GROQ_API_KEY")
-
-        if not api_key:
-            raise RuntimeError(
-                "GROQ_API_KEY is not set. Add it as a secret "
-                "in the Space settings."
-            )
-
-        _client = OpenAI(
-            api_key=api_key,
-            base_url=GROQ_BASE_URL,
-        )
-
-    return _client
 
 
 # ==================================================
@@ -115,43 +69,19 @@ def format_user_history(
 # QUERY REWRITE
 # ==================================================
 
-def rewrite_query(
-    query: str,
-    chat_history: list,
-):
+AMBIGUOUS_WORDS = {
+    "it",
+    "this",
+    "that",
+    "they",
+    "them",
+    "their",
+    "its",
+    "those",
+    "these",
+}
 
-    if not chat_history:
-        return query
-
-    ambiguous_words = {
-
-        "it",
-        "this",
-        "that",
-        "they",
-        "them",
-        "their",
-        "its",
-        "those",
-        "these",
-    }
-
-    if not any(
-
-        word in query.lower().split()
-
-        for word in ambiguous_words
-
-    ):
-        return query
-
-    history = (
-        format_user_history(
-            chat_history
-        )
-    )
-
-    prompt = f"""
+REWRITE_PROMPT = """
 Rewrite the user's latest query
 into a standalone question.
 
@@ -164,40 +94,41 @@ Latest Query:
 Return only the rewritten query.
 """
 
+
+def rewrite_query(
+    query: str,
+    chat_history: list,
+    llm: LLMConfig | None = None,
+    trace: Trace | None = None,
+):
+    """Turns a follow-up ("what about it?") into a standalone question."""
+
+    def done(result, skipped=None, ms=None):
+        if trace is not None:
+            trace.set_rewrite(query, result, ms=ms, skipped=skipped)
+        return result
+
+    if not chat_history:
+        return done(query, skipped="no history")
+
+    if not any(word in query.lower().split() for word in AMBIGUOUS_WORDS):
+        return done(query, skipped="not a follow-up")
+
+    prompt = REWRITE_PROMPT.format(
+        history=format_user_history(chat_history),
+        query=query,
+    )
+
     try:
+        cfg = llm or default_llm()
+        result = complete(cfg, [{"role": "user", "content": prompt}], temperature=0)
+        if trace is not None:
+            trace.add_llm_call("rewrite", cfg.public(), result.usage, result.ms)
+        rewritten = (result.text or "").strip() or query
+        return done(rewritten, ms=result.ms)
+    except (LLMError, Exception):  # noqa: BLE001 - rewriting is best effort
+        return done(query, skipped="rewrite failed")
 
-        response = (
-            get_client()
-            .chat
-            .completions
-            .create(
-
-                model=MODEL_NAME,
-
-                temperature=0,
-
-                messages=[
-                    {
-                        "role":
-                        "user",
-
-                        "content":
-                        prompt,
-                    }
-                ],
-            )
-        )
-
-        return (
-            response
-            .choices[0]
-            .message.content
-            .strip()
-        )
-
-    except Exception:
-
-        return query
 
 # ==================================================
 # CONTEXT BUILDER
@@ -206,32 +137,31 @@ Return only the rewritten query.
 def build_context(
     retrieval_results,
 ):
+    """
+    Accepts (chunk_id, payload, score) or (chunk_id, payload, score, score_type)
+    tuples. Returns (context_text, sources_for_frontend).
+    """
 
     context_blocks = []
     source_mapping = []
 
-    for idx, (
-        chunk_id,
-        payload,
-        score,
-    ) in enumerate(
-        retrieval_results,
-        start=1,
-    ):
+    for idx, result in enumerate(retrieval_results, start=1):
+
+        chunk_id, payload, score = result[0], result[1], result[2]
+        score_type = result[3] if len(result) > 3 else "rerank"
 
         source_id = f"SOURCE_{idx}"
-        paper_name = payload.get("paper_name", "Unknown")
         paper_name = payload.get("paper_name", "Unknown")
         raw_page = payload.get("page")
         if raw_page is None:
             raw_page = payload.get("page_number", "?")
-            
-        # Add 1 to fix zero-indexing, and convert to string!
+
+        # Pages are zero-indexed in the PDF loader.
         if isinstance(raw_page, int):
             page = str(raw_page + 1)
         else:
             page = str(raw_page)
-            
+
         text = payload.get("text", "")
 
         block = f"""
@@ -252,14 +182,14 @@ Text:
 
         context_blocks.append(block)
 
-        # THE FIX: Added "content": text so the frontend can display the preview!
         source_mapping.append({
             "source_id": source_id,
             "paper_name": paper_name,
             "chunk_id": chunk_id,
             "page": page,
-            "score": round(score, 4),
-            "content": text  
+            "score": round(float(score), 4),
+            "score_type": score_type,
+            "content": text,
         })
 
     return (
@@ -269,45 +199,7 @@ Text:
 
 
 # ==================================================
-# CHAT RESPONSE
-# ==================================================
-
-def generate_chat_response(
-    query: str,
-):
-
-    response = (
-
-        get_client()
-        .chat
-        .completions
-        .create(
-
-            model=MODEL_NAME,
-
-            temperature=0.3,
-
-            messages=[
-                {
-                    "role":
-                    "user",
-
-                    "content":
-                    query,
-                }
-            ],
-        )
-    )
-
-    return (
-        response
-        .choices[0]
-        .message.content
-    )
-
-
-# ==================================================
-# RAG GENERATION
+# RAG PROMPT
 # ==================================================
 
 RAG_PROMPT = """
@@ -349,11 +241,7 @@ def build_rag_prompt(
     retrieval_results,
 ):
 
-    context, source_mapping = (
-        build_context(
-            retrieval_results
-        )
-    )
+    context, source_mapping = build_context(retrieval_results)
 
     prompt = RAG_PROMPT.format(
         history=history,
@@ -364,60 +252,134 @@ def build_rag_prompt(
     return prompt, source_mapping
 
 
-def generate_rag_response(
+# ==================================================
+# STREAMING ENTRYPOINT
+# ==================================================
+
+def generate_answer_stream(
+
     query: str,
-    history: str,
-    retrieval_results,
+
+    collection_name: str,
+
+    chat_history: list = None,
+
+    dense_k: int = 20,
+
+    bm25_k: int = 20,
+
+    rerank_candidates: int = 20,
+
+    final_k: int = 5,
+
+    llm: LLMConfig | None = None,
+
+    pipeline: PipelineConfig | None = None,
+
+    trace: Trace | None = None,
 ):
+    """
+    Runs the pipeline and yields events as it goes:
 
-    prompt, source_mapping = build_rag_prompt(
-        query,
-        history,
-        retrieval_results,
-    )
+    {"type": "stage", "stage": "routing" | "retrieving" | "generating"}
+    {"type": "meta", "route", "sources", "retrieval_metrics", "routing_metrics", "llm", "pipeline"}
+    {"type": "delta", "text": "..."}            (many)
+    {"type": "done", "answer", "retrieval_metrics", "usage", "cost", "trace"}
 
-    llm_start = time.perf_counter()
-    response = (
+    `trace` (a tracing.Trace) is filled in along the way and returned in "done".
+    """
 
-        get_client()
-        .chat
-        .completions
-        .create(
+    if chat_history is None:
+        chat_history = []
 
-            model=MODEL_NAME,
+    llm = llm or default_llm()
+    pipeline = pipeline or PipelineConfig.from_legacy(dense_k, bm25_k, rerank_candidates, final_k)
+    trace = trace or Trace(query, pipeline.model_dump(), llm.public())
 
-            temperature=0,
+    history = format_history(chat_history)
 
-            messages=[
-                {
-                    "role":
-                    "user",
+    # ---------------- Routing ----------------
+    yield {"type": "stage", "stage": "routing"}
 
-                    "content":
-                    prompt,
-                }
-            ],
+    if pipeline.router:
+        route_result = decide_route(query=query, history=history, llm=llm, trace=trace)
+    else:
+        route_result = {"route": "RETRIEVE", "source": "DISABLED", "confidence": 1.0, "latency_ms": 0.0}
+    trace.set_router(route_result)
+    route = route_result["route"]
+
+    # ---------------- Retrieval ----------------
+    if route == "CHAT":
+        prompt = query
+        temperature = 0.3
+        sources = []
+        retrieval_metrics = {}
+    else:
+        yield {"type": "stage", "stage": "retrieving"}
+
+        if pipeline.rewrite:
+            standalone_query = rewrite_query(query, chat_history, llm=llm, trace=trace)
+        else:
+            standalone_query = query
+            trace.set_rewrite(query, query, skipped="disabled")
+
+        retrieval_response = run_retrieval(standalone_query, collection_name, pipeline, trace)
+        retrieval_metrics = retrieval_response["metrics"]
+
+        prompt, sources = build_rag_prompt(query, history, retrieval_response["results"])
+        temperature = 0
+
+    trace.set_prompt(prompt)
+
+    yield {
+        "type": "meta",
+        "route": route,
+        "sources": sources,
+        "retrieval_metrics": retrieval_metrics,
+        "routing_metrics": route_result,
+        "llm": llm.public(),
+        "pipeline": pipeline.describe(),
+    }
+
+    # ---------------- Generation ----------------
+    yield {"type": "stage", "stage": "generating"}
+
+    parts = []
+    usage = None
+    timing = {}
+
+    for kind, value in llm_stream(llm, [{"role": "user", "content": prompt}], temperature):
+        if kind == "delta":
+            parts.append(value)
+            yield {"type": "delta", "text": value}
+        elif kind == "usage":
+            usage = value
+        elif kind == "timing":
+            timing = value
+
+    trace.add_llm_call("generate", llm.public(), usage, timing.get("ms"), timing.get("ttft_ms"))
+
+    if route != "CHAT":
+        retrieval_metrics["llm_ms"] = timing.get("ms")
+        retrieval_metrics["ttft_ms"] = timing.get("ttft_ms")
+        retrieval_metrics["total_ms"] = round(
+            (retrieval_metrics.get("total_ms") or 0) + (timing.get("ms") or 0), 2
         )
-    )
-    llm_ms = round(
-        (time.perf_counter() - llm_start) * 1000,
-        2,
-    )
 
-    answer = (
-        response
-        .choices[0]
-        .message.content
-    )
+    total_usage, cost = trace.totals()
 
-    return (
-        answer,
-        source_mapping,
-        llm_ms,
-    )
+    yield {
+        "type": "done",
+        "answer": "".join(parts),
+        "retrieval_metrics": retrieval_metrics,
+        "usage": total_usage,
+        "cost": cost,
+        "trace": trace,
+    }
+
 
 # ==================================================
-# MAIN ENTRYPOINT
+# NON-STREAMING ENTRYPOINT
 # ==================================================
 
 def generate_answer(
@@ -435,293 +397,46 @@ def generate_answer(
     rerank_candidates: int = 20,
 
     final_k: int = 5,
+
+    llm: LLMConfig | None = None,
+
+    pipeline: PipelineConfig | None = None,
 ):
+    """Same pipeline as the stream, collected into one response."""
 
-    if chat_history is None:
+    result = {"sources": [], "retrieval_metrics": {}, "routing_metrics": {}, "route": None}
+    start = time.perf_counter()
 
-        chat_history = []
-
-    history = (
-        format_history(
-            chat_history
-        )
-    )
-
-    route_result = (
-        decide_route(
-            query=query,
-            history=history,
-        )
-    )
-
-    route = (
-        route_result[
-            "route"
-        ]
-    )
-
-    # ==========================================
-    # CHAT
-    # ==========================================
-
-    if route == "CHAT":
-
-        answer = (
-            generate_chat_response(
-                query
-            )
-        )
-
-        return {
-
-            "answer":
-            answer,
-
-            "route":
-            route,
-
-            "sources":
-            [],
-
-            "retrieval_metrics":
-            {},
-
-            "routing_metrics":
-            route_result,
-        }
-
-    # ==========================================
-    # FOLLOWUP
-    # ==========================================
-
-    standalone_query = (
-        rewrite_query(
-            query,
-            chat_history,
-        )
-    )
-
-    # ==========================================
-    # RETRIEVE
-    # ==========================================
-
-    retrieval_response = (
-        retrieve_hybrid(
-
-            query=
-            standalone_query,
-
-            collection_name=
-            collection_name,
-
-            dense_k=
-            dense_k,
-
-            bm25_k=
-            bm25_k,
-
-            rerank_candidates=
-            rerank_candidates,
-
-            final_k=
-            final_k,
-        )
-    )
-
-    retrieval_results = (
-        retrieval_response[
-            "results"
-        ]
-    )
-
-    retrieval_metrics = (
-        retrieval_response[
-            "metrics"
-        ]
-    )
-
-
-    print("\nRetrieved Sources:\n")
-
-    for chunk_id, payload, score in retrieval_results:
-
-        print(
-            payload.get("paper_name"),
-            score,
-        )
-
-    # ==========================================
-    # GENERATE
-    # ==========================================
-
-    answer, sources , llm_ms = (
-        generate_rag_response(
-
-            query=query,
-
-            history=history,
-
-            retrieval_results=
-            retrieval_results,
-        )
-    )
-    retrieval_metrics["llm_ms"] = llm_ms
-    retrieval_metrics["total_ms"] += llm_ms
-
-    return {
-
-        "answer":
-        answer,
-
-        "route":
-        route,
-
-        "sources":
-        sources,
-
-        "retrieval_metrics":
-        retrieval_metrics,
-
-        "routing_metrics":
-        route_result,
-    }
-
-
-# ==================================================
-# STREAMING ENTRYPOINT
-# ==================================================
-
-def stream_llm(
-    prompt: str,
-    temperature: float,
-):
-    """Yields pieces of the model's answer as they are generated."""
-
-    stream = (
-        get_client()
-        .chat
-        .completions
-        .create(
-            model=MODEL_NAME,
-            temperature=temperature,
-            messages=[{"role": "user", "content": prompt}],
-            stream=True,
-        )
-    )
-
-    try:
-        for chunk in stream:
-            if not chunk.choices:
-                continue
-            text = chunk.choices[0].delta.content
-            if text:
-                yield text
-    finally:
-        # Stops the upstream request if the client went away early.
-        stream.close()
-
-
-def generate_answer_stream(
-
-    query: str,
-
-    collection_name: str,
-
-    chat_history: list = None,
-
-    dense_k: int = 20,
-
-    bm25_k: int = 20,
-
-    rerank_candidates: int = 20,
-
-    final_k: int = 5,
-):
-    """
-    Same pipeline as generate_answer, but yields events as it goes:
-
-    {"type": "stage", "stage": "routing" | "retrieving" | "generating"}
-    {"type": "meta", "route", "sources", "retrieval_metrics", "routing_metrics"}
-    {"type": "delta", "text": "..."}            (many)
-    {"type": "done", "answer", "retrieval_metrics"}
-    """
-
-    if chat_history is None:
-        chat_history = []
-
-    history = format_history(chat_history)
-
-    yield {"type": "stage", "stage": "routing"}
-
-    route_result = decide_route(
+    for event in generate_answer_stream(
         query=query,
-        history=history,
-    )
-    route = route_result["route"]
+        collection_name=collection_name,
+        chat_history=chat_history,
+        dense_k=dense_k,
+        bm25_k=bm25_k,
+        rerank_candidates=rerank_candidates,
+        final_k=final_k,
+        llm=llm,
+        pipeline=pipeline,
+    ):
+        if event["type"] == "meta":
+            result.update(
+                route=event["route"],
+                sources=event["sources"],
+                routing_metrics=event["routing_metrics"],
+                llm=event["llm"],
+                pipeline=event["pipeline"],
+            )
+        elif event["type"] == "done":
+            result.update(
+                answer=event["answer"],
+                retrieval_metrics=event["retrieval_metrics"],
+                usage=event["usage"],
+                cost=event["cost"],
+                trace=event["trace"],
+            )
 
-    if route == "CHAT":
-        prompt = query
-        temperature = 0.3
-        sources = []
-        retrieval_metrics = {}
-    else:
-        yield {"type": "stage", "stage": "retrieving"}
-
-        standalone_query = rewrite_query(
-            query,
-            chat_history,
-        )
-
-        retrieval_response = retrieve_hybrid(
-            query=standalone_query,
-            collection_name=collection_name,
-            dense_k=dense_k,
-            bm25_k=bm25_k,
-            rerank_candidates=rerank_candidates,
-            final_k=final_k,
-        )
-
-        retrieval_metrics = retrieval_response["metrics"]
-
-        prompt, sources = build_rag_prompt(
-            query,
-            history,
-            retrieval_response["results"],
-        )
-        temperature = 0
-
-    yield {
-        "type": "meta",
-        "route": route,
-        "sources": sources,
-        "retrieval_metrics": retrieval_metrics,
-        "routing_metrics": route_result,
-    }
-
-    yield {"type": "stage", "stage": "generating"}
-
-    llm_start = time.perf_counter()
-    parts = []
-
-    for text in stream_llm(prompt, temperature):
-        parts.append(text)
-        yield {"type": "delta", "text": text}
-
-    if route != "CHAT":
-        llm_ms = round(
-            (time.perf_counter() - llm_start) * 1000,
-            2,
-        )
-        retrieval_metrics["llm_ms"] = llm_ms
-        retrieval_metrics["total_ms"] = (
-            retrieval_metrics.get("total_ms", 0) + llm_ms
-        )
-
-    yield {
-        "type": "done",
-        "answer": "".join(parts),
-        "retrieval_metrics": retrieval_metrics,
-    }
+    result["elapsed_ms"] = round((time.perf_counter() - start) * 1000, 2)
+    return result
 
 
 # ==================================================
@@ -731,38 +446,11 @@ def generate_answer_stream(
 if __name__ == "__main__":
 
     response = generate_answer(
-
-        query=
-        "What is Attention Is All You Need?",
-
-        collection_name=
-        "research_papers",
-
-        chat_history=[],
-
-        dense_k=20,
-
-        bm25_k=20,
-
-        rerank_candidates=20,
-
-        final_k=5,
+        query="What is Attention Is All You Need?",
+        collection_name="research_papers",
     )
 
-    print()
-
-    print(
-        response["answer"]
-    )
-
-    print()
-
-    print(
-        response["sources"]
-    )
-
-    print()
-
-    print(
-        response["retrieval_metrics"]
-    )
+    print(response["answer"])
+    print(response["sources"])
+    print(response["retrieval_metrics"])
+    print(response["usage"], response["cost"])

@@ -25,58 +25,19 @@ Features
 ✓ Follow-up detection
 ✓ Confidence scoring
 ✓ Latency profiling
-✓ Groq support
+✓ Plug-and-play LLM (Groq / OpenRouter)
 ✓ FastAPI ready
 ✓ Cheap (LLM only when needed)
 """
 
-import os
 import re
 import time
 
 from dotenv import load_dotenv
-from openai import OpenAI
+
+from llm import LLMConfig, LLMError, complete, default_llm
 
 load_dotenv()
-
-# Router model defaults to the main generation model.
-ROUTER_MODEL = os.getenv(
-    "GROQ_ROUTER_MODEL",
-    os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-)
-
-GROQ_BASE_URL = os.getenv(
-    "GROQ_BASE_URL",
-    "https://api.groq.com/openai/v1",
-)
-
-# ==================================================
-# GROQ CLIENT (OpenAI-compatible API)
-# ==================================================
-
-_client = None
-
-
-def get_client():
-
-    global _client
-
-    if _client is None:
-
-        api_key = os.getenv("GROQ_API_KEY")
-
-        if not api_key:
-            raise RuntimeError(
-                "GROQ_API_KEY is not set. Add it as a secret "
-                "in the Space settings."
-            )
-
-        _client = OpenAI(
-            api_key=api_key,
-            base_url=GROQ_BASE_URL,
-        )
-
-    return _client
 
 
 # ==================================================
@@ -305,6 +266,8 @@ def rule_route(
 def llm_route(
     query: str,
     history: str = "",
+    llm: LLMConfig | None = None,
+    trace=None,
 ):
 
     start_time = (
@@ -345,36 +308,25 @@ User:
 
     try:
 
-        response = (
-
-            get_client().chat
-            .completions
-            .create(
-
-                model=ROUTER_MODEL,
-
-                temperature=0,
-
-                messages=[
-                    {
-                        "role": "user",
-                        "content": prompt,
-                    }
-                ],
-            )
+        cfg = llm or default_llm()
+        result = complete(
+            cfg,
+            [{"role": "user", "content": prompt}],
+            temperature=0,
+            max_tokens=10,
         )
+        if trace is not None:
+            trace.add_llm_call("router", cfg.public(), result.usage, result.ms)
 
-        decision = (
-            (response.choices[0].message.content or "")
-            .strip()
-            .upper()
-        )
+        # Take the first label-like word ("RETRIEVE.", "Retrieve" -> RETRIEVE).
+        words = re.findall(r"[A-Za-z]+", result.text or "")
+        decision = words[0].upper() if words else ""
 
-    except Exception as e:
+    except (LLMError, Exception) as e:  # noqa: BLE001
 
         # Never fail the whole request because routing failed:
         # default to retrieval, the safe choice for a RAG app.
-        print(f"LLM router failed, defaulting to RETRIEVE: {e}")
+        print(f"LLM router failed, defaulting to RETRIEVE: {getattr(e, 'message', type(e).__name__)}")
 
         return build_response(
             route="RETRIEVE",
@@ -408,6 +360,8 @@ User:
 def decide_route(
     query: str,
     history: str = "",
+    llm: LLMConfig | None = None,
+    trace=None,
 ):
 
     rule_result = (
@@ -427,6 +381,8 @@ def decide_route(
     return llm_route(
         query=query,
         history=history,
+        llm=llm,
+        trace=trace,
     )
 
 

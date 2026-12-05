@@ -1,0 +1,225 @@
+"""
+pipeline.py
+
+Modular retrieval pipeline. Every stage can be switched on or off:
+
+    query ──► [router] ──► [rewrite] ──► BM25 ─┐
+                                          Dense ┴► [RRF fusion | interleave] ──► [rerank] ──► top-k
+
+* At least one retriever (BM25 or dense) must be enabled.
+* Fusion applies only when both retrievers are on. With fusion off, the two
+  ranked lists are interleaved (b1, d1, b2, d2, ...) and de-duplicated.
+* With the reranker off, the top `final_k` of the previous stage are used.
+"""
+
+import hashlib
+import time
+
+from pydantic import BaseModel, Field, model_validator
+
+from reranker import rerank
+from retrieve import retrieve
+from retrieve_bm25 import bm25_retrieve
+from tracing import Trace, candidate
+
+# ==================================================
+# CONFIG
+# ==================================================
+
+
+class RetrieverStage(BaseModel):
+    enabled: bool = True
+    k: int = Field(20, ge=1, le=100)
+
+
+class FusionStage(BaseModel):
+    enabled: bool = True
+    rrf_k: int = Field(60, ge=1, le=1000)
+
+
+class RerankStage(BaseModel):
+    enabled: bool = True
+    candidates: int = Field(20, ge=1, le=100)
+
+
+class PipelineConfig(BaseModel):
+    bm25: RetrieverStage = Field(default_factory=RetrieverStage)
+    dense: RetrieverStage = Field(default_factory=RetrieverStage)
+    fusion: FusionStage = Field(default_factory=FusionStage)
+    rerank: RerankStage = Field(default_factory=RerankStage)
+    final_k: int = Field(5, ge=1, le=20)
+    rewrite: bool = True
+    router: bool = True
+
+    @model_validator(mode="after")
+    def _at_least_one_retriever(self):
+        if not self.bm25.enabled and not self.dense.enabled:
+            raise ValueError("Enable at least one retriever (BM25 or dense).")
+        return self
+
+    @classmethod
+    def from_legacy(cls, dense_k=20, bm25_k=20, rerank_candidates=20, final_k=5) -> "PipelineConfig":
+        return cls(
+            bm25=RetrieverStage(k=bm25_k),
+            dense=RetrieverStage(k=dense_k),
+            rerank=RerankStage(candidates=rerank_candidates),
+            final_k=final_k,
+        )
+
+    @property
+    def fusion_active(self) -> bool:
+        return self.bm25.enabled and self.dense.enabled and self.fusion.enabled
+
+    def describe(self) -> str:
+        retrievers = [n for n, s in (("BM25", self.bm25), ("Dense", self.dense)) if s.enabled]
+        parts = [" + ".join(retrievers)]
+        if len(retrievers) == 2:
+            parts.append("RRF" if self.fusion.enabled else "Interleave")
+        if self.rerank.enabled:
+            parts.append("Rerank")
+        return " → ".join(parts)
+
+
+# ==================================================
+# HELPERS
+# ==================================================
+
+
+def _key(chunk_id, payload: dict):
+    if chunk_id is not None:
+        return chunk_id
+    text = (payload or {}).get("text", "")
+    return "t:" + hashlib.sha1(text.encode()).hexdigest()[:12]
+
+
+def _ms(start: float) -> float:
+    return round((time.perf_counter() - start) * 1000, 2)
+
+
+def _to_trace(items: list) -> list:
+    return [
+        candidate(i, it["chunk_id"], it["payload"], it["score"], it["score_type"], **it.get("extra", {}))
+        for i, it in enumerate(items, start=1)
+    ]
+
+
+def rrf_fuse(bm25_items: list, dense_items: list, rrf_k: int) -> list:
+    """Reciprocal Rank Fusion: score = Σ 1 / (rrf_k + rank)."""
+    fused = {}
+    for source, items in (("bm25", bm25_items), ("dense", dense_items)):
+        for rank, it in enumerate(items, start=1):
+            entry = fused.setdefault(it["key"], {**it, "score": 0.0, "score_type": "rrf", "extra": {}})
+            entry["score"] += 1 / (rrf_k + rank)
+            entry["extra"][f"{source}_rank"] = rank
+    return sorted(fused.values(), key=lambda x: x["score"], reverse=True)
+
+
+def interleave(bm25_items: list, dense_items: list) -> list:
+    """b1, d1, b2, d2 ... de-duplicated, keeping each item's own score."""
+    seen, out = set(), []
+    for i in range(max(len(bm25_items), len(dense_items))):
+        for source, items in (("bm25", bm25_items), ("dense", dense_items)):
+            if i < len(items) and items[i]["key"] not in seen:
+                seen.add(items[i]["key"])
+                out.append({**items[i], "extra": {f"{source}_rank": i + 1}})
+    return out
+
+
+# ==================================================
+# RUN
+# ==================================================
+
+
+def run_retrieval(query: str, collection_name: str, cfg: PipelineConfig, trace: Trace | None = None) -> dict:
+    """
+    Runs the enabled stages and returns
+    {"results": [(chunk_id, payload, score, score_type)], "metrics": {...}}.
+    """
+    total_start = time.perf_counter()
+    metrics = {
+        "pipeline": cfg.describe(),
+        "dense_k": cfg.dense.k if cfg.dense.enabled else None,
+        "bm25_k": cfg.bm25.k if cfg.bm25.enabled else None,
+        "rerank_candidates": cfg.rerank.candidates if cfg.rerank.enabled else None,
+        "final_k": cfg.final_k,
+    }
+    bm25_items, dense_items = [], []
+
+    # ---------------- BM25 ----------------
+    if cfg.bm25.enabled:
+        start = time.perf_counter()
+        response = bm25_retrieve(query=query, collection_name=collection_name, k=cfg.bm25.k)
+        for r in response["results"]:
+            payload = r.get("payload") or {}
+            cid = payload.get("chunk_id")
+            bm25_items.append({"key": _key(cid, payload), "chunk_id": cid, "payload": payload, "score": r["score"], "score_type": "bm25"})
+        metrics["bm25_ms"] = _ms(start)
+        if trace:
+            trace.add_stage("bm25", _to_trace(bm25_items), metrics["bm25_ms"], k=cfg.bm25.k,
+                            cache_hit=response.get("metrics", {}).get("cache_hit"))
+    elif trace:
+        trace.add_stage("bm25", [], None, enabled=False)
+
+    # ---------------- Dense ----------------
+    if cfg.dense.enabled:
+        start = time.perf_counter()
+        response = retrieve(query=query, collection_name=collection_name, k=cfg.dense.k)
+        for point in response["results"]:
+            payload = point.payload or {}
+            cid = payload.get("chunk_id")
+            dense_items.append({"key": _key(cid, payload), "chunk_id": cid, "payload": payload, "score": point.score, "score_type": "cosine"})
+        metrics["dense_ms"] = _ms(start)
+        if trace:
+            trace.add_stage("dense", _to_trace(dense_items), metrics["dense_ms"], k=cfg.dense.k,
+                            embedding_ms=response.get("metrics", {}).get("embedding_ms"))
+    elif trace:
+        trace.add_stage("dense", [], None, enabled=False)
+
+    # ---------------- Fusion / combine ----------------
+    start = time.perf_counter()
+    if cfg.bm25.enabled and cfg.dense.enabled:
+        if cfg.fusion.enabled:
+            combined = rrf_fuse(bm25_items, dense_items, cfg.fusion.rrf_k)
+            method = "rrf"
+        else:
+            combined = interleave(bm25_items, dense_items)
+            method = "interleave"
+        metrics["fusion_ms"] = _ms(start)
+        if trace:
+            trace.add_stage("fusion", _to_trace(combined), metrics["fusion_ms"], method=method,
+                            rrf_k=cfg.fusion.rrf_k if method == "rrf" else None)
+    else:
+        combined = bm25_items or dense_items
+        if trace:
+            trace.add_stage("fusion", [], None, enabled=False, method="single-retriever")
+
+    # ---------------- Rerank ----------------
+    if cfg.rerank.enabled and combined:
+        pool = combined[: cfg.rerank.candidates]
+        prev_rank = {it["key"]: i for i, it in enumerate(pool, start=1)}
+        by_key = {it["key"]: it for it in pool}
+        response = rerank(query=query, candidates=[(it["key"], it["payload"]) for it in pool])
+        reranked = []
+        for key, payload, score in response["results"]:
+            it = by_key[key]
+            reranked.append({**it, "score": score, "score_type": "rerank", "extra": {"prev_rank": prev_rank[key]}})
+        rm = response["metrics"]
+        metrics.update(rerank_ms=rm["rerank_ms"], candidate_count=rm["candidate_count"], device=rm["device"], model=rm["model"])
+        if trace:
+            trace.add_stage("rerank", _to_trace(reranked), rm["rerank_ms"], candidates=len(pool),
+                            model=rm["model"], device=rm["device"])
+        ranked = reranked
+    else:
+        ranked = combined
+        if trace:
+            trace.add_stage("rerank", [], None, enabled=False)
+
+    final = ranked[: cfg.final_k]
+    metrics["total_ms"] = _ms(total_start)
+    if trace:
+        trace.set_final(_to_trace(final))
+
+    return {
+        "results": [(it["chunk_id"] if it["chunk_id"] is not None else it["key"], it["payload"], it["score"], it["score_type"]) for it in final],
+        "metrics": metrics,
+    }

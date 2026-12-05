@@ -39,3 +39,5 @@ user_uploads/*
 *.log
 hf_cache/
 models/
+# test artifacts
+.pytest_cache/

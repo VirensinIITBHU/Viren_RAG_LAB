@@ -8,13 +8,17 @@ The response is newline-delimited JSON (one event per line):
 
     {"type": "start", "session_title": "..."}
     {"type": "stage", "stage": "routing" | "retrieving" | "generating"}
-    {"type": "meta", "route", "sources", "retrieval_metrics", "routing_metrics"}
+    {"type": "meta", "route", "sources", "retrieval_metrics", "routing_metrics", "llm", "pipeline"}
     {"type": "delta", "text": "..."}          (many)
-    {"type": "done", "retrieval_metrics": {...}}
+    {"type": "done", "message_id", "retrieval_metrics", "usage", "cost", "trace"}
     {"type": "error", "message": "..."}       (instead of "done" on failure)
 
-The full answer is saved to the chat history when generation finishes. If the
-browser disconnects early, whatever was written so far is saved instead.
+The full answer is saved to the chat history when generation finishes, with
+its pipeline trace and token usage. If the browser disconnects early, whatever
+was written so far is saved instead.
+
+The model is chosen per request (`llm` in the body) and the user's own
+provider key travels in the X-LLM-Api-Key header; it is never stored.
 """
 
 import asyncio
@@ -26,7 +30,6 @@ import httpx
 import httpcore
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 from qdrant_client.http.exceptions import UnexpectedResponse
 from sqlalchemy.orm import Session
 
@@ -37,20 +40,19 @@ from database import (
     build_chat_history,
     get_chat_session,
     get_db,
+    record_usage,
+    save_trace,
     update_session_title,
 )
 from generate import generate_answer_stream
+from llm import LLMError
+from schemas import ChatRequest, llm_api_key, resolve_request_llm
+from tracing import Trace
 
 router = APIRouter()
 
 
-class StreamChatRequest(BaseModel):
-    session_id: int
-    query: str
-    dense_k: int = 20
-    bm25_k: int = 20
-    rerank_candidates: int = 20
-    final_k: int = 5
+StreamChatRequest = ChatRequest
 
 
 def _line(event: dict) -> str:
@@ -58,23 +60,34 @@ def _line(event: dict) -> str:
 
 
 def _friendly_error(exc: Exception) -> str:
+    if isinstance(exc, LLMError):
+        return exc.message
     if isinstance(exc, (UnexpectedResponse, httpx.ConnectError, httpcore.ConnectError)):
         return "The vector database is currently overloaded or unreachable. Please try again."
     return f"An error occurred during generation: {exc}"
 
 
-def _save_answer(session_id: int, answer: str, sources: list):
+def _save_answer(session_id: int, answer: str, sources: list, user_id: str, trace: Trace | None = None):
+    """Saves the answer (+ trace and usage). Returns the new message id."""
     # A fresh DB session: the request's session may already be closed while
     # the response is still streaming.
     db = SessionLocal()
     try:
-        add_message(
+        message = add_message(
             db=db,
             session_id=session_id,
             role="assistant",
             content=answer,
             sources=json.dumps(sources),
         )
+        if trace is not None:
+            try:
+                save_trace(db, message.id, user_id, trace.to_json())
+                record_usage(db, user_id, "chat", trace.data.get("llm_calls"))
+            except Exception:  # noqa: BLE001 - never lose the answer over a trace
+                db.rollback()
+                traceback.print_exc()
+        return message.id
     finally:
         db.close()
 
@@ -84,7 +97,12 @@ def chat_stream(
     request: StreamChatRequest,
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
+    api_key: str | None = Depends(llm_api_key),
 ):
+    # Validate the model choice up front so a bad key/model is a clean HTTP error.
+    llm = resolve_request_llm(request.llm, api_key)
+    pipeline = request.pipeline_config()
+
     session = get_chat_session(db, request.session_id, user.id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -97,6 +115,7 @@ def chat_stream(
     session_title = session.title
     store_name = session.collection.store_name
     chat_history = build_chat_history(db, session_id)
+    user_id = user.id
 
     add_message(db=db, session_id=session_id, role="user", content=request.query)
 
@@ -107,6 +126,8 @@ def chat_stream(
     cancelled = threading.Event()
     DONE = object()
 
+    trace = Trace(request.query, pipeline.model_dump(), llm.public())
+
     def worker(emit):
         parts = []
         sources = []
@@ -116,10 +137,9 @@ def chat_stream(
                 query=request.query,
                 collection_name=store_name,
                 chat_history=chat_history,
-                dense_k=request.dense_k,
-                bm25_k=request.bm25_k,
-                rerank_candidates=request.rerank_candidates,
-                final_k=request.final_k,
+                llm=llm,
+                pipeline=pipeline,
+                trace=trace,
             ):
                 if cancelled.is_set():
                     break
@@ -129,21 +149,29 @@ def chat_stream(
                 elif kind == "delta":
                     parts.append(event["text"])
                 elif kind == "done":
-                    _save_answer(session_id, event["answer"], sources)
+                    message_id = _save_answer(session_id, event["answer"], sources, user_id, trace)
                     saved = True
-                    event = {"type": "done", "retrieval_metrics": event.get("retrieval_metrics", {})}
+                    event = {
+                        "type": "done",
+                        "message_id": message_id,
+                        "retrieval_metrics": event.get("retrieval_metrics", {}),
+                        "usage": event.get("usage"),
+                        "cost": event.get("cost"),
+                        "trace": trace.data,
+                    }
                 emit(event)
         except Exception as exc:
             print("\n" + "=" * 80 + "\nCHAT STREAM ERROR\n" + "=" * 80)
             traceback.print_exc()
             print("=" * 80 + "\n")
+            trace.set_error(_friendly_error(exc))
             emit({"type": "error", "message": _friendly_error(exc)})
         finally:
             # Stopped or failed after some text was written: keep what the
-            # user already saw in the history.
+            # user already saw in the history (with the partial trace).
             if not saved and parts:
                 try:
-                    _save_answer(session_id, "".join(parts), sources)
+                    _save_answer(session_id, "".join(parts), sources, user_id, trace)
                 except Exception:
                     traceback.print_exc()
             emit(DONE)
