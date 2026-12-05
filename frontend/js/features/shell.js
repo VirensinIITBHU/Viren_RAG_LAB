@@ -64,15 +64,23 @@ function setThemePref(pref, originEl) {
 
 function openThemeMenu(trigger) {
     const current = getThemePref();
-    openMenu(
-        trigger,
-        THEMES.map((t) => ({
+    const style = currentStyle();
+    openMenu(trigger, [
+        { heading: "Mode" },
+        ...THEMES.map((t) => ({
             label: t.label,
             icon: t.icon,
             checked: t.value === current,
             onSelect: () => setThemePref(t.value, trigger),
-        }))
-    );
+        })),
+        { heading: "Style" },
+        ...STYLES.map((st) => ({
+            label: st.label,
+            hint: st.hint,
+            checked: st.id === style,
+            onSelect: () => setStyle(st.id, trigger),
+        })),
+    ]);
 }
 
 function setInspector(open) {
@@ -88,6 +96,63 @@ function setSidebar(open) {
     app.dataset.sidebar = open ? "open" : "closed";
     const sidebar = document.getElementById("sidebar");
     sidebar.inert = mobileMq.matches && !open;
+}
+
+/** Looks from the theme menu. Aurora is built in; the others add one stylesheet from css/themes/. */
+const STYLES = [
+    { id: "aurora", label: "Aurora", hint: "Warm glass, orange glow" },
+    { id: "graphite", label: "Graphite", hint: "Monochrome, thin lines" },
+    { id: "frost", label: "Frost", hint: "Airy glass, sky blue" },
+    { id: "nebula", label: "Nebula", hint: "Deep violet glow" },
+    { id: "paper", label: "Paper", hint: "Calm, editorial" },
+];
+
+const currentStyle = () => document.documentElement.dataset.style || "aurora";
+
+/** Runs a visual change as a circle growing out of `origin`, where the browser supports it. */
+function revealFrom(origin, change) {
+    const root = document.documentElement;
+    if (!document.startViewTransition || !origin || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        change();
+        return;
+    }
+    const r = origin.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    root.style.setProperty("--vt-x", `${x}px`);
+    root.style.setProperty("--vt-y", `${y}px`);
+    root.style.setProperty("--vt-r", `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
+    document.startViewTransition(change);
+}
+
+function setStyle(id, origin) {
+    if (!STYLES.some((s) => s.id === id) || id === currentStyle()) return;
+    const root = document.documentElement;
+    const apply = () => {
+        document.getElementById("style-theme")?.remove();
+        if (id === "aurora") {
+            delete root.dataset.style;
+        } else {
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.id = "style-theme";
+            link.href = `css/themes/${id}.css`;
+            root.dataset.style = id;
+            // Swap only once the new sheet is in, so the page never flashes unstyled.
+            return new Promise((resolve) => {
+                link.onload = link.onerror = resolve;
+                document.head.appendChild(link);
+            });
+        }
+        return undefined;
+    };
+    revealFrom(origin, apply);
+    try {
+        // Stored raw (not JSON) because the inline boot script in index.html reads it.
+        localStorage.setItem("vrl.style", id);
+    } catch {
+        /* ignore */
+    }
 }
 
 export const shell = {

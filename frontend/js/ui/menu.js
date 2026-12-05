@@ -18,8 +18,9 @@ function closeActive({ restoreFocus = true } = {}) {
 
 /**
  * @param {HTMLElement} trigger
- * @param {Array<{label: string, icon?: string, danger?: boolean, checked?: boolean, onSelect: () => void}>} items
- *   Items with a boolean `checked` render as a single-choice (radio) group.
+ * @param {Array<{label?: string, heading?: string, hint?: string, icon?: string, danger?: boolean, checked?: boolean, onSelect: () => void}>} items
+ *   Items with `checked` set (true or false) form a pick-one list. An item `{heading: "…"}`
+ *   is a small non-clickable label that starts a group.
  */
 export function openMenu(trigger, items) {
     if (active?.trigger === trigger) {
@@ -32,7 +33,7 @@ export function openMenu(trigger, items) {
         "div",
         { class: "menu", role: "menu" },
         items.map((item) =>
-            h(
+            item.heading ? h("div", { class: "menu__heading", role: "presentation", text: item.heading }) : h(
                 "button",
                 {
                     type: "button",
@@ -47,7 +48,7 @@ export function openMenu(trigger, items) {
                     },
                 },
                 item.icon ? icon(item.icon) : null,
-                item.label,
+                item.hint ? h("span", { class: "menu__text" }, h("span", { text: item.label }), h("span", { class: "menu__hint", text: item.hint })) : item.label,
                 item.checked ? icon("check", "menu__check") : null
             )
         )

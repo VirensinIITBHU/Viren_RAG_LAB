@@ -524,3 +524,45 @@ input[type="range"]::-webkit-slider-thumb {
 .send-btn {
     margin-left: auto;
 }
+
+/* Theme menu: "Mode" and "Style" groups */
+.menu__heading {
+    padding: 8px 10px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text-3, var(--text-2));
+}
+.menu__heading:not(:first-child) {
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+}
+
+.menu__text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1;
+}
+
+.menu__hint {
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+}
+
+.menu__item[role="menuitemradio"] {
+    min-width: 200px;
+}
+
+.menu .menu__check {
+    margin-left: auto;
+    color: var(--accent);
+}
+
+/* Footer tooltips open upwards so the bottom of the window doesn't cut them off */
+.sidebar__footer [data-tooltip]:hover::after {
+    top: auto;
+    bottom: calc(100% + 6px);
+}
