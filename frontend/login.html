@@ -66,6 +66,9 @@
                 <p class="field__error auth__error" data-error hidden></p>
                 <button class="btn btn--primary btn--block auth__submit" type="submit">Log in</button>
                 <p class="auth__switch">New here? <a href="?mode=register" data-mode-link="register">Create an account</a></p>
+                <div class="auth__divider" role="separator"><span>or</span></div>
+                <button class="btn btn--secondary btn--block" type="button" data-guest-btn>Continue as guest</button>
+                <p class="auth__guest-hint">Try it without an email. Guests can upload up to 3 PDFs, and their work stays in this browser until they create an account.</p>
             </form>
 
             <!-- Register -->
@@ -88,6 +91,21 @@
                 <p class="field__error auth__error" data-error hidden></p>
                 <button class="btn btn--primary btn--block auth__submit" type="submit">Create account</button>
                 <p class="auth__switch">Already have an account? <a href="?mode=login" data-mode-link="login">Log in</a></p>
+                <div class="auth__divider" role="separator"><span>or</span></div>
+                <button class="btn btn--secondary btn--block" type="button" data-guest-btn>Continue as guest</button>
+            </form>
+
+            <!-- Guest: turn the guest account into a real one, keeping its data -->
+            <form class="auth__form" id="form-upgrade" data-mode="upgrade" novalidate hidden>
+                <h1 class="auth__title">Create your account</h1>
+                <p class="auth__subtitle">Your guest collections and chats move to your new account. Enter your email and we'll send a link to confirm it, then you'll choose a password.</p>
+                <div class="field">
+                    <label class="field__label" for="upgrade-email">Email</label>
+                    <input class="input" id="upgrade-email" name="email" type="email" autocomplete="email" required>
+                </div>
+                <p class="field__error auth__error" data-error hidden></p>
+                <button class="btn btn--primary btn--block auth__submit" type="submit">Send confirmation link</button>
+                <p class="auth__switch"><a href="./">Back to the app</a> · <a href="?mode=login" data-mode-link="login">Log in to another account</a></p>
             </form>
 
             <!-- Forgot password -->
@@ -105,8 +123,8 @@
 
             <!-- Set a new password (from the reset email) -->
             <form class="auth__form" id="form-reset" data-mode="reset" novalidate hidden>
-                <h1 class="auth__title">Set a new password</h1>
-                <p class="auth__subtitle">Choose a new password for your account.</p>
+                <h1 class="auth__title" id="reset-title">Set a new password</h1>
+                <p class="auth__subtitle" id="reset-subtitle">Choose a new password for your account.</p>
                 <div class="field">
                     <label class="field__label" for="reset-password">New password</label>
                     <input class="input" id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
