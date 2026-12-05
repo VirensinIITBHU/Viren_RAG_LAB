@@ -23,6 +23,8 @@ const subtitleEl = document.getElementById("collection-subtitle");
 
 /** @type {Map<string, HTMLElement>} */
 const nodes = new Map();
+/** Message object each node was rendered from (to spot updates while streaming). */
+const rendered = new Map();
 let mode = null; // 'messages' | 'empty-*'
 let thinkingEl = null;
 let thinkingTimer = null;
@@ -236,9 +238,23 @@ function assistantMessage(msg) {
     }
 
     const sources = msg.sources || [];
-    const prose = h("div", { class: "prose" });
+    const streaming = msg.status === "streaming";
+    const prose = h("div", { class: ["prose", streaming ? "prose--streaming" : ""] });
     // Safe: renderMarkdown escapes all input and emits a fixed tag whitelist.
     prose.innerHTML = renderMarkdown(msg.content, { sourceCount: sources.length });
+
+    if (streaming) {
+        return h(
+            "article",
+            { class: "msg msg--assistant", "aria-label": "Assistant is writing", "aria-busy": "true", dataset: { id: msg.id } },
+            avatar,
+            h("div", { class: "msg__body" }, prose)
+        );
+    }
+
+    const note = msg.interrupted
+        ? h("div", { class: "msg__note", role: "status" }, icon(msg.interrupted === "Stopped" ? "stop" : "alert"), msg.interrupted === "Stopped" ? "Stopped before the answer was finished." : `Answer interrupted: ${msg.interrupted}`)
+        : null;
 
     const meta = h("div", { class: "msg__meta" });
     if (msg.route) {
@@ -271,7 +287,7 @@ function assistantMessage(msg) {
         "article",
         { class: "msg msg--assistant", "aria-label": "Assistant", dataset: { id: msg.id } },
         avatar,
-        h("div", { class: "msg__body" }, prose, meta)
+        h("div", { class: "msg__body" }, prose, note, meta)
     );
 }
 
@@ -300,14 +316,18 @@ function renderThinking(pending) {
     log.append(thinkingEl);
 
     const tick = () => {
+        const p = store.get().pending;
         const secs = (performance.now() - pending.startedAt) / 1000;
         elapsed.textContent = `${secs.toFixed(0)}s`;
-        if (secs > 25) stage.textContent = "Still working — the backend may be waking up…";
+        if (p?.stage === "routing") stage.textContent = "Understanding your question…";
+        else if (p?.stage === "retrieving") stage.textContent = secs > 25 ? "Searching your documents (still working)…" : "Searching and reranking your documents…";
+        else if (p?.stage === "generating") stage.textContent = "Writing the answer…";
+        else if (secs > 25) stage.textContent = "Still working — the backend may be waking up…";
         else if (secs > 8) stage.textContent = "Reranking and generating a grounded answer…";
     };
     tick();
     clearInterval(thinkingTimer);
-    thinkingTimer = setInterval(tick, 1000);
+    thinkingTimer = setInterval(tick, 500);
 }
 
 function isNearBottom() {
@@ -323,6 +343,7 @@ function renderConversation(state) {
 
     if (empty) {
         nodes.clear();
+        rendered.clear();
         renderThinking(null);
         render(log, empty);
         mode = "empty";
@@ -332,6 +353,7 @@ function renderConversation(state) {
     if (mode !== "messages") {
         log.replaceChildren();
         nodes.clear();
+        rendered.clear();
         thinkingEl = null;
         mode = "messages";
     }
@@ -342,15 +364,29 @@ function renderConversation(state) {
         if (!ids.has(id)) {
             el.remove();
             nodes.delete(id);
+            rendered.delete(id);
         }
     }
 
     let added = false;
     let addedUser = false;
+    let grew = false;
     for (const msg of state.messages) {
-        if (nodes.has(msg.id)) continue;
+        const existing = nodes.get(msg.id);
+        if (existing) {
+            // Only a streaming answer (or the one that just finished) changes in place.
+            if (rendered.get(msg.id) !== msg && msg.role === "assistant") {
+                const el = assistantMessage(msg);
+                existing.replaceWith(el);
+                nodes.set(msg.id, el);
+                rendered.set(msg.id, msg);
+                grew = true;
+            }
+            continue;
+        }
         const el = msg.role === "user" ? userMessage(msg) : assistantMessage(msg);
         nodes.set(msg.id, el);
+        rendered.set(msg.id, msg);
         if (thinkingEl) log.insertBefore(el, thinkingEl);
         else log.append(el);
         added = true;
@@ -358,11 +394,13 @@ function renderConversation(state) {
     }
 
     const pendingHere = state.pending && (state.pending.sessionId === state.currentSessionId || state.pending.sessionId === null);
-    renderThinking(pendingHere ? state.pending : null);
+    renderThinking(pendingHere && !state.pending.streaming ? state.pending : null);
 
-    if (added || pendingHere) {
-        if (addedUser || stick) scrollToBottom(!addedUser || state.messages.length > 2);
+    if (added || pendingHere || grew) {
+        // While text streams in, follow it without smooth-scroll lag.
+        if (addedUser || stick) scrollToBottom(!grew && (!addedUser || state.messages.length > 2));
     }
+    markActiveCitations(state);
 }
 
 /* ------------------------------------------------------------------ */
