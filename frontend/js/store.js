@@ -23,6 +23,8 @@ function loadRetrieval() {
 const initialState = {
     /** 'connecting' | 'online' | 'waking' | 'offline' */
     backend: "connecting",
+    /** True for guests (anonymous sign-ins), who have smaller upload limits. */
+    isGuest: false,
 
     /** @type {Array<{id:number,name:string,description:string,created_at:string}> | null} */
     collections: null,
