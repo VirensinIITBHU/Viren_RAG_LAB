@@ -70,6 +70,52 @@ VirenRAGLab is a production-inspired Retrieval-Augmented Generation (RAG) platfo
 
 ---
 
+## Built for AI Engineers
+
+### Plug-and-play models
+
+* Pick **Groq** or **OpenRouter** and any model, and bring your own API key.
+* Your key stays in your browser and is sent only with model requests (`X-LLM-Api-Key`). It is never stored, logged or written into traces.
+* Without a key, the server's shared Groq key is used, limited to `SERVER_MODELS`.
+* **Estimated cost per answer**:
+  * OpenRouter: live catalog prices;
+  * Groq: a price table;
+  * or your own price override.
+* A **Usage & cost** dashboard groups spend by model, day and activity.
+
+### Modular pipeline
+
+* Switch each stage on or off: query router, follow-up rewrite, **BM25**, **dense search**, **RRF fusion** (off means the two lists are interleaved) and the **cross-encoder reranker**.
+* Presets: Fast, Balanced, Deep, BM25 only, Dense only, No rerank.
+
+### Full pipeline traces
+
+Every answer saves a trace. It records:
+* the router decision and the rewritten query;
+* the candidates at every stage, with scores and ranks (the BM25/dense ranks behind each RRF score, and the rank movement after reranking);
+* which chunks reached the LLM;
+* the exact prompt;
+* every model call, with tokens, cost, latency and time to first token.
+
+You can inspect it in the **Trace** tab, reload it later, or export it as JSON.
+
+### Evaluation lab
+
+* **Build test sets:** write questions by hand, import CSV/JSON, or **generate questions from your documents**. Generated questions record their source chunk as ground truth.
+* **Run them** against any pipeline and model in the background.
+* **Retrieval metrics:** Hit@k, MRR and Recall@k, at chunk and document level.
+* **LLM-judge metrics:** faithfulness, relevance and correctness.
+* **Other metrics:** citation validity, p50/p95 latency, tokens and cost.
+* **Compare two runs** side by side.
+
+### Quality of life
+
+* 👍/👎 feedback on answers, with an optional note.
+* A chunk browser for every document.
+* A model chip on every answer.
+
+---
+
 ## Architecture
 
 ![Architecture](./assets/arch.png)
@@ -183,7 +229,11 @@ pip install -r requirements.txt
 ### Configure Environment Variables
 
 ```env
-OPEN_ROUTER_KEY=your_key
+# Shared LLM key (users can also bring their own Groq/OpenRouter key in the UI)
+GROQ_API_KEY=your_groq_key
+
+# Models the shared key may be used with (comma-separated)
+SERVER_MODELS=openai/gpt-oss-120b
 
 QDRANT_URL=your_qdrant_url
 
@@ -208,6 +258,16 @@ collection are stored in a Qdrant collection named `u_<user id>__<name>`.
 ```bash
 uvicorn app:app --reload
 ```
+
+### Run Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest tests -m "not integration"                                  # fast unit tests
+TEST_DATABASE_URL=postgresql://localhost/vrl_test pytest tests     # everything, on Postgres
+```
+
+The integration tests use the real embedding and reranker models on CPU, a local Qdrant and a fake OpenAI-compatible provider. One of them scans every table to check that no API key was ever stored.
 
 ### Launch Frontend
 
@@ -243,17 +303,17 @@ Upload PDFs, create a collection, and start experimenting.
 
 ### Phase 2 — Model Agnostic RAG
 
+* ✅ Groq and OpenRouter, bring your own key.
+* ✅ A/B retrieval testing (pipeline switches plus eval run comparison).
 * Ollama integration.
-* OpenAI integration.
 * Embedding model comparison.
-* A/B retrieval testing.
 
 ### Phase 3 — Automated Evaluation
 
+* ✅ Evaluation lab with an LLM judge (faithfulness, relevance, correctness).
+* ✅ Cost-per-query tracking.
+* ✅ Retrieval analytics (Hit@k, MRR, Recall@k, per-stage traces).
 * RAGAS integration.
-* Cost-per-query tracking.
-* Hallucination detection.
-* Retrieval analytics dashboard.
 
 ---
 

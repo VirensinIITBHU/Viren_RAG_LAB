@@ -65,7 +65,13 @@ js/login.js            login / register / forgot / reset password page
 js/store.js            observable state store
 js/actions.js          business logic; the only module that calls the API
 js/ui/*                DOM builder, markdown, dialogs, menus, toasts, formatting
+js/llm-store.js        chosen provider/model and the user's own API key (browser only)
 js/features/*          views: sidebar, chat, composer, inspector, upload, health, router
+js/features/llm-settings.js   Model & API key dialog (Groq / OpenRouter, prices)
+js/features/trace.js          pipeline trace view (funnel, prompt, model calls, export)
+js/features/insights.js       chunk browser and Usage & cost dialogs
+js/features/eval.js           Evaluation lab (test sets, runs, metrics, compare)
+css/engineer.css       styles for the AI-engineer features
 ```
 
 ## Features

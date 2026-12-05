@@ -6,6 +6,8 @@ import { api } from "./api.js";
 import { store, newMessageId } from "./store.js";
 import { toast } from "./ui/toast.js";
 import { humanizeCollectionName } from "./ui/format.js";
+import { describePipeline, toPipeline } from "./config.js";
+import { llmRequest } from "./llm-store.js";
 
 /* ------------------------------------------------------------------ */
 /* Collections                                                         */
@@ -95,11 +97,25 @@ export async function loadSessions() {
 function mapHistory(messages) {
     return (messages || []).map((m) => ({
         id: newMessageId(),
+        serverId: m.id ?? null,
         role: m.role === "user" ? "user" : "assistant",
         content: String(m.content ?? ""),
         sources: Array.isArray(m.sources) ? m.sources : [],
         status: "done",
+        hasTrace: Boolean(m.has_trace),
+        feedback: m.feedback ?? null,
     }));
+}
+
+/** Fields shown on an answer that come from its trace. */
+function fromTrace(trace) {
+    if (!trace) return {};
+    const llm = trace.llm && trace.llm.provider ? trace.llm : null;
+    const p = trace.pipeline || {};
+    const pipelineLabel = p.bm25
+        ? describePipeline({ use_bm25: p.bm25.enabled, use_dense: p.dense?.enabled, use_fusion: p.fusion?.enabled, use_rerank: p.rerank?.enabled })
+        : null;
+    return { trace, usage: trace.usage || null, cost: trace.cost ?? null, llm, pipelineLabel };
 }
 
 export async function selectSession(id) {
@@ -113,6 +129,7 @@ export async function selectSession(id) {
     }
 
     store.set({
+        view: "chat",
         currentSessionId: id,
         messages: [],
         historyLoading: true,
@@ -137,6 +154,7 @@ export function newChat() {
     const { pending } = store.get();
     if (pending) pending.controller.abort();
     store.set({
+        view: "chat",
         currentSessionId: null,
         messages: [],
         historyError: null,
@@ -239,7 +257,7 @@ async function streamAnswer(payload, { signal, startedAt, settings, sessionId })
                     text += event.text || "";
                     if (!flushTimer) flushTimer = setTimeout(flush, created ? 50 : 0);
                 } else if (event.type === "done") {
-                    meta = { ...meta, retrieval_metrics: event.retrieval_metrics || meta.retrieval_metrics };
+                    meta = { ...meta, retrieval_metrics: event.retrieval_metrics || meta.retrieval_metrics, done: event };
                 }
             },
         });
@@ -262,6 +280,13 @@ async function streamAnswer(payload, { signal, startedAt, settings, sessionId })
         metrics: meta.retrieval_metrics || {},
         routing: meta.routing_metrics || {},
         clientMs: Math.round(performance.now() - startedAt),
+        serverId: meta.done?.message_id ?? null,
+        hasTrace: Boolean(meta.done?.trace),
+        ...fromTrace(meta.done?.trace),
+        usage: meta.done?.usage || null,
+        cost: meta.done?.cost ?? null,
+        llm: meta.llm || null,
+        pipelineLabel: meta.pipeline || null,
     };
     if (!stillHere()) return null;
     if (!created) {
@@ -301,7 +326,17 @@ export async function sendMessage(query, { retryOf } = {}) {
         store.set((s) => ({ pending: s.pending && { ...s.pending, sessionId } }));
 
         const settings = { ...store.get().retrieval };
-        const payload = { session_id: sessionId, query: text, ...settings };
+        const payload = {
+            session_id: sessionId,
+            query: text,
+            pipeline: toPipeline(settings),
+            llm: llmRequest(),
+            // Legacy fields: older backends ignore `pipeline` and read these.
+            dense_k: settings.dense_k,
+            bm25_k: settings.bm25_k,
+            rerank_candidates: settings.rerank_candidates,
+            final_k: settings.final_k,
+        };
 
         if (streamingSupported) {
             try {
@@ -328,6 +363,12 @@ export async function sendMessage(query, { retryOf } = {}) {
             routing: data?.routing_metrics || {},
             clientMs: Math.round(performance.now() - startedAt),
             settings,
+            serverId: data?.message_id ?? null,
+            hasTrace: Boolean(data?.trace),
+            ...fromTrace(data?.trace),
+            usage: data?.usage || null,
+            cost: data?.cost ?? null,
+            llm: data?.llm || null,
         };
         appendMessage(msg);
         store.set({ selectedMessageId: msg.id, highlightSource: null });
@@ -371,4 +412,52 @@ export function focusSource(messageId, sourceNumber) {
 
 export function selectMessage(messageId, tab) {
     store.set({ selectedMessageId: messageId, highlightSource: null, ...(tab ? { activeTab: tab } : {}) });
+}
+
+/* ------------------------------------------------------------------ */
+/* Traces & feedback                                                   */
+/* ------------------------------------------------------------------ */
+
+const traceRequests = new Map();
+
+/** Loads the saved trace of a history message (once). */
+export async function loadTrace(messageId) {
+    const msg = store.get().messages.find((m) => m.id === messageId);
+    if (!msg || msg.trace || !msg.serverId || !msg.hasTrace) return msg?.trace || null;
+    if (!traceRequests.has(messageId)) {
+        traceRequests.set(
+            messageId,
+            api.trace(msg.serverId)
+                .then((trace) => {
+                    updateMessage(messageId, { ...fromTrace(trace), traceError: null });
+                    return trace;
+                })
+                .catch((err) => {
+                    updateMessage(messageId, { traceError: err.message });
+                    return null;
+                })
+                .finally(() => traceRequests.delete(messageId))
+        );
+    }
+    return traceRequests.get(messageId);
+}
+
+/** rating: 1 (helpful), -1 (not helpful), 0 (clear). */
+export async function setFeedback(messageId, rating, note = null) {
+    const msg = store.get().messages.find((m) => m.id === messageId);
+    if (!msg?.serverId) return;
+    const previous = msg.feedback ?? null;
+    updateMessage(messageId, { feedback: rating || null });
+    try {
+        await api.feedback(msg.serverId, rating, note);
+        if (rating === -1 && note) toast.success("Thanks for the feedback", "Your note was saved with this answer.");
+    } catch (err) {
+        updateMessage(messageId, { feedback: previous });
+        toast.error("Couldn't save feedback", err.message);
+    }
+}
+
+/** Main area view: "chat" or "eval". */
+export function setView(view) {
+    store.set({ view });
 }

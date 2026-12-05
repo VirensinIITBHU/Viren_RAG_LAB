@@ -5,7 +5,7 @@
  * selected slice changes (reference equality). State is treated as immutable:
  * always replace arrays/objects rather than mutating them.
  */
-import { DEFAULT_RETRIEVAL, RETRIEVAL_LIMITS } from "./config.js";
+import { DEFAULT_RETRIEVAL, PIPELINE_STAGES, RETRIEVAL_LIMITS } from "./config.js";
 import { storage } from "./ui/format.js";
 
 function loadRetrieval() {
@@ -16,6 +16,10 @@ function loadRetrieval() {
             const v = Number(saved[key]);
             if (Number.isInteger(v) && v >= lim.min && v <= lim.max) out[key] = v;
         }
+        for (const stage of PIPELINE_STAGES) {
+            if (typeof saved[stage.key] === "boolean") out[stage.key] = saved[stage.key];
+        }
+        if (!out.use_bm25 && !out.use_dense) out.use_bm25 = true;
     }
     return out;
 }
@@ -53,6 +57,11 @@ const initialState = {
 
     activeTab: "sources",
     retrieval: loadRetrieval(),
+
+    /** Main area: "chat" or "eval" (Evaluation lab). */
+    view: "chat",
+    /** Bumped when model settings change, so views can re-render. */
+    llmVersion: 0,
 };
 
 /**

@@ -9,6 +9,7 @@
  */
 import { config } from "./config.js";
 import { getAccessToken, redirectToLogin, refreshAccessToken } from "./auth.js";
+import { llmKeyHeaders } from "./llm-store.js";
 
 export class ApiError extends Error {
     /**
@@ -76,9 +77,9 @@ async function parseBody(response) {
 
 /**
  * @param {string} path
- * @param {{method?: string, body?: unknown, timeout?: number, signal?: AbortSignal, retries?: number}} [opts]
+ * @param {{method?: string, body?: unknown, timeout?: number, signal?: AbortSignal, retries?: number, headers?: object}} [opts]
  */
-async function request(path, { method = "GET", body, timeout = config.requestTimeoutMs, signal, retries } = {}) {
+async function request(path, { method = "GET", body, timeout = config.requestTimeoutMs, signal, retries, headers } = {}) {
     const maxRetries = retries ?? (method === "GET" ? 2 : 0);
     let attempt = 0;
     let refreshed = false;
@@ -95,7 +96,7 @@ async function request(path, { method = "GET", body, timeout = config.requestTim
         signal?.addEventListener("abort", onAbort, { once: true });
 
         try {
-            const init = { method, signal: controller.signal, headers: { Accept: "application/json" } };
+            const init = { method, signal: controller.signal, headers: { Accept: "application/json", ...(headers || {}) } };
             const token = await getAccessToken();
             if (token) init.headers.Authorization = `Bearer ${token}`;
             if (body !== undefined) {
@@ -243,7 +244,7 @@ async function chatStream(payload, { signal, onEvent } = {}) {
         arm();
 
         try {
-            const headers = { Accept: "application/x-ndjson", "Content-Type": "application/json" };
+            const headers = { Accept: "application/x-ndjson", "Content-Type": "application/json", ...llmKeyHeaders() };
             const token = await getAccessToken();
             if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -346,8 +347,44 @@ export const api = {
 
     // Chat
     chat: (payload, { signal } = {}) =>
-        request("/chat", { method: "POST", body: payload, timeout: config.chatTimeoutMs, signal }),
+        request("/chat", { method: "POST", body: payload, timeout: config.chatTimeoutMs, signal, headers: llmKeyHeaders() }),
     chatStream,
+
+    // Models (the key headers are passed explicitly so the dialog can test
+    // a key before it is saved)
+    llmProviders: () => request("/llm/providers"),
+    llmModels: (provider, keyHeaders = {}) =>
+        request(`/llm/models?provider=${seg(provider)}`, { headers: keyHeaders, retries: 0, timeout: 30000 }),
+    llmTest: (spec, keyHeaders = {}) =>
+        request("/llm/test", { method: "POST", body: spec, headers: keyHeaders, timeout: 60000 }),
+
+    // Observability
+    trace: (messageId) => request(`/traces/${seg(messageId)}`),
+    feedback: (messageId, rating, note = null) =>
+        request(`/messages/${seg(messageId)}/feedback`, { method: "POST", body: { rating, note } }),
+    usage: (days = 30) => request(`/usage?days=${seg(days)}`),
+    documentChunks: (collection, filename, offset = null) =>
+        request(`/collections/${seg(collection)}/documents/${seg(filename)}/chunks${offset ? `?offset=${seg(offset)}` : ""}`),
+
+    // Evaluation lab
+    evalSets: (collection) => request(`/eval/sets?collection_name=${seg(collection)}`),
+    evalCreateSet: (collection, name, description = null) =>
+        request("/eval/sets", { method: "POST", body: { collection_name: collection, name, description } }),
+    evalSet: (id) => request(`/eval/sets/${seg(id)}`),
+    evalUpdateSet: (id, patch) => request(`/eval/sets/${seg(id)}`, { method: "PUT", body: patch }),
+    evalDeleteSet: (id) => request(`/eval/sets/${seg(id)}`, { method: "DELETE" }),
+    evalAddItems: (id, items, source = "manual") =>
+        request(`/eval/sets/${seg(id)}/items`, { method: "POST", body: { items, source } }),
+    evalDeleteItem: (id) => request(`/eval/items/${seg(id)}`, { method: "DELETE" }),
+    evalGenerate: (id, n, llm) =>
+        request(`/eval/sets/${seg(id)}/generate`, { method: "POST", body: { n, llm }, headers: llmKeyHeaders(), timeout: 300000 }),
+    evalStartRun: (body) => request("/eval/runs", { method: "POST", body, headers: llmKeyHeaders(), timeout: 60000 }),
+    evalRun: (id) => request(`/eval/runs/${seg(id)}`, { retries: 1 }),
+    evalResults: (id) => request(`/eval/runs/${seg(id)}/results`),
+    evalResultTrace: (id) => request(`/eval/results/${seg(id)}/trace`),
+    evalCancelRun: (id) => request(`/eval/runs/${seg(id)}/cancel`, { method: "POST" }),
+    evalDeleteRun: (id) => request(`/eval/runs/${seg(id)}`, { method: "DELETE" }),
+    evalCompare: (a, b) => request(`/eval/compare?runs=${seg(a)},${seg(b)}`),
 
     uploadDocuments,
 };

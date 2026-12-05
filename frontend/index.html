@@ -39,6 +39,7 @@
     <link rel="stylesheet" href="css/components.css">
     <link rel="stylesheet" href="css/theme.css">
     <link rel="stylesheet" href="css/motion.css">
+    <link rel="stylesheet" href="css/engineer.css">
     <!-- Apply the theme picked in the theme menu (Aurora, the default, needs no extra file) -->
     <script>
         (function () {
@@ -102,6 +103,16 @@
             <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
             <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
             <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+            <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+            <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+            <symbol id="i-coins" viewBox="0 0 24 24"><ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M9 15v2c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.6-2.4-2.9-5.5-3"/></symbol>
+            <symbol id="i-thumbs-up" viewBox="0 0 24 24"><path d="M7 10v11"/><path d="M15 5.9 14 10h5.8a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 18.4 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3l4.2-7.6A1.5 1.5 0 0 1 14 3.3Z"/></symbol>
+            <symbol id="i-thumbs-down" viewBox="0 0 24 24"><path d="M17 14V3"/><path d="M9 18.1 10 14H4.2a2 2 0 0 1-2-2.3l1.4-7A2 2 0 0 1 5.6 3H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3l-4.2 7.6a1.5 1.5 0 0 1-2.8-.9Z"/></symbol>
+            <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+            <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6"/><path d="M10 3v6.5L4.6 18.4A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.4-2.6L14 9.5V3"/><path d="M7.5 15h9"/></symbol>
+            <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z"/></symbol>
+            <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></symbol>
+            <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
             <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
         </defs>
     </svg>
@@ -175,12 +186,24 @@
                     <h1 id="collection-title">Loading…</h1>
                     <p id="collection-subtitle" class="topbar__subtitle"></p>
                 </div>
+                <div class="view-switch" role="group" aria-label="View">
+                    <button type="button" class="view-switch__btn" data-view="chat" aria-pressed="true">
+                        <svg class="icon icon--sm"><use href="#i-message"/></svg><span>Chat</span>
+                    </button>
+                    <button type="button" class="view-switch__btn" data-view="eval" aria-pressed="false">
+                        <svg class="icon icon--sm"><use href="#i-flask"/></svg><span>Evaluate</span>
+                    </button>
+                </div>
                 <div class="topbar__actions">
-                    <button class="btn btn--ghost" data-action="upload" id="upload-btn">
+                    <button class="btn btn--ghost model-btn" data-action="model-settings" id="model-btn" title="Model, provider and API key" data-tooltip="Model & API key">
+                        <svg class="icon"><use href="#i-cpu"/></svg>
+                        <span class="hide-sm model-btn__label" id="model-btn-label">Model</span>
+                    </button>
+                    <button class="btn btn--ghost" data-action="upload" id="upload-btn" data-tooltip="Upload PDFs">
                         <svg class="icon"><use href="#i-upload"/></svg>
                         <span class="hide-sm">Upload PDFs</span>
                     </button>
-                    <button class="btn btn--ghost" data-action="new-chat">
+                    <button class="btn btn--ghost" data-action="new-chat" data-tooltip="New chat">
                         <svg class="icon"><use href="#i-new-chat"/></svg>
                         <span class="hide-sm">New chat</span>
                     </button>
@@ -197,6 +220,8 @@
             <section class="conversation" id="conversation" aria-label="Conversation">
                 <div class="conversation__inner" id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
             </section>
+
+            <section class="eval-view" id="eval-view" aria-label="Evaluation lab" hidden></section>
 
             <form class="composer" id="composer" autocomplete="off">
                 <div class="composer__box">
@@ -226,7 +251,7 @@
                         <svg class="icon"><use href="#i-quote"/></svg><span>Sources</span>
                     </button>
                     <button class="tab" role="tab" id="tab-pipeline" aria-controls="panel-pipeline" aria-selected="false" tabindex="-1" data-tab="pipeline">
-                        <svg class="icon"><use href="#i-activity"/></svg><span>Pipeline</span>
+                        <svg class="icon"><use href="#i-activity"/></svg><span>Trace</span>
                     </button>
                     <button class="tab" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" tabindex="-1" data-tab="library">
                         <svg class="icon"><use href="#i-library"/></svg><span>Library</span>

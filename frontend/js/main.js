@@ -12,6 +12,9 @@ import { initChat } from "./features/chat.js";
 import { initComposer, focusComposer } from "./features/composer.js";
 import { initInspector } from "./features/inspector.js";
 import { initHealth } from "./features/health.js";
+import { initEval } from "./features/eval.js";
+import { openModelSettings, currentModelLabel } from "./features/llm-settings.js";
+import { openUsageDialog } from "./features/insights.js";
 import { initRouter, parseHash } from "./features/router.js";
 import { openUploadDialog } from "./features/upload.js";
 import { openCreateCollectionDialog } from "./features/collections.js";
@@ -40,6 +43,12 @@ function wireActions() {
             case "upload":
                 openUploadDialog();
                 break;
+            case "model-settings":
+                openModelSettings();
+                break;
+            case "usage":
+                openUsageDialog();
+                break;
             case "sign-out":
                 confirmSignOut();
                 break;
@@ -48,9 +57,10 @@ function wireActions() {
     });
 }
 
-async function navigate({ collection, sessionId }) {
+async function navigate({ collection, sessionId, view = "chat" }) {
     const { collections, sessions, currentCollection, currentSessionId } = store.get();
     if (!collections) return;
+    if (store.get().view !== view) actions.setView(view);
     if (collection && collection !== currentCollection && collections.some((c) => c.name === collection)) {
         actions.selectCollection(collection);
     }
@@ -149,6 +159,9 @@ async function init() {
     initChat();
     initComposer();
     initInspector();
+    initEval();
+    const modelLabel = document.getElementById("model-btn-label");
+    store.subscribe((s) => s.llmVersion, () => (modelLabel.textContent = currentModelLabel()), { immediate: true });
     initRouter({ onNavigate: navigate });
     wireActions();
     initHealth();

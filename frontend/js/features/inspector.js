@@ -3,7 +3,11 @@
  * retrieval Tuning. Uses the WAI-ARIA tabs pattern.
  */
 import { store } from "../store.js";
-import { RETRIEVAL_LIMITS, RETRIEVAL_PRESETS, DEFAULT_RETRIEVAL } from "../config.js";
+import { RETRIEVAL_LIMITS, RETRIEVAL_PRESETS, DEFAULT_RETRIEVAL, PIPELINE_STAGES, describePipeline, stageUnavailable } from "../config.js";
+import * as actions from "../actions.js";
+import { renderTrace } from "./trace.js";
+import { openChunkBrowser, openUsageDialog } from "./insights.js";
+import { openModelSettings, currentModelLabel } from "./llm-settings.js";
 import { h, icon, render, debounce } from "../ui/dom.js";
 import {
     clamp, formatDate, normalizeSource, pluralize, scoreToFraction, splitDuration, storage, formatDuration,
@@ -185,6 +189,24 @@ function kpi(label, ms, sub) {
 
 function renderPipeline(state) {
     const msg = selectedMessage(state);
+    if (msg?.trace) {
+        render(panels.pipeline, renderTrace(msg.trace, { clientMs: msg.clientMs, filename: `trace-${msg.serverId || "answer"}.json` }));
+        return;
+    }
+    if (msg?.hasTrace && msg.serverId) {
+        if (msg.traceError) {
+            render(panels.pipeline, panelEmpty("alert", "Couldn't load the trace", msg.traceError));
+        } else {
+            render(panels.pipeline, h("div", { class: "skeleton-nav", "aria-busy": "true" }, [90, 70, 80, 60, 75].map((w) => h("span", { class: "skeleton skeleton--line", style: { width: `${w}%` } }))));
+            actions.loadTrace(msg.id);
+        }
+        return;
+    }
+    renderLegacyPipeline(state, msg);
+}
+
+/** Older answers (saved before traces existed): latency only. */
+function renderLegacyPipeline(state, msg) {
     if (!msg) {
         render(panels.pipeline, panelEmpty("activity", "No pipeline trace yet", "Send a query to see routing, retrieval, reranking and generation latency."));
         return;
@@ -324,7 +346,9 @@ function renderLibrary(state) {
         render(
             listEl,
             shown.length
-                ? shown.map((d) => h("div", { class: "doc-item", role: "listitem" }, icon("file"), h("span", { class: "doc-item__name", title: d, text: d })))
+                ? shown.map((d) => h("div", { role: "listitem" },
+                    h("button", { type: "button", class: "doc-item doc-item--btn", title: `Browse the chunks of ${d}`, onClick: () => openChunkBrowser(d) },
+                        icon("file"), h("span", { class: "doc-item__name", text: d }), icon("chevron-right", "icon--sm doc-item__go"))))
                 : h("div", { class: "doc-item muted", text: docs.length ? "No documents match your filter." : "No documents uploaded yet." })
         );
     };
@@ -368,13 +392,14 @@ function activePreset(values) {
 
 function setRetrieval(patch) {
     const next = { ...store.get().retrieval, ...patch };
-    // Keep the pipeline coherent: you can't keep more than you rerank.
-    if (next.final_k > next.rerank_candidates) next.final_k = next.rerank_candidates;
+    // Keep the pipeline coherent.
+    if (!next.use_bm25 && !next.use_dense) return;
+    if (next.use_rerank && next.final_k > next.rerank_candidates) next.final_k = next.rerank_candidates;
     storage.set("vrl.retrieval", next);
     store.set({ retrieval: next });
 }
 
-function slider(key, value) {
+function slider(key, value, disabled = false) {
     const lim = RETRIEVAL_LIMITS[key];
     const id = `rs-${key}`;
     const fill = (v) => `${((v - lim.min) / (lim.max - lim.min)) * 100}%`;
@@ -385,6 +410,7 @@ function slider(key, value) {
         max: lim.max,
         step: 1,
         value: String(value),
+        disabled,
         "aria-describedby": `${id}-hint`,
         style: { "--fill": fill(value) },
     });
@@ -395,6 +421,7 @@ function slider(key, value) {
         max: lim.max,
         step: 1,
         value: String(value),
+        disabled,
         "aria-label": `${lim.label} value`,
     });
     range.addEventListener("input", () => {
@@ -408,10 +435,58 @@ function slider(key, value) {
     });
     return h(
         "div",
-        { class: "slider" },
+        { class: ["slider", disabled ? "slider--off" : ""] },
         h("div", { class: "slider__head" }, h("label", { class: "slider__label", for: id, text: lim.label }), num),
         h("div", { class: "slider__hint", id: `${id}-hint`, text: lim.hint }),
         range
+    );
+}
+
+function stageSwitch(stage, values) {
+    const unavailable = stageUnavailable(stage, values);
+    // The last enabled retriever can't be switched off.
+    const lastRetriever =
+        (stage.key === "use_bm25" && values.use_bm25 && !values.use_dense) ||
+        (stage.key === "use_dense" && values.use_dense && !values.use_bm25);
+    const on = Boolean(values[stage.key]) && !unavailable;
+    const id = `stage-${stage.key}`;
+    const hint = unavailable
+        ? "Needs both BM25 and dense search"
+        : lastRetriever
+            ? "At least one retriever must stay on"
+            : stage.hint;
+    return h(
+        "div",
+        { class: ["stage-switch", unavailable ? "stage-switch--na" : ""] },
+        h("div", { class: "stage-switch__text" },
+            h("label", { class: "stage-switch__label", for: id, text: stage.label }),
+            h("div", { class: "stage-switch__hint", text: hint })
+        ),
+        h("button", {
+            type: "button",
+            id,
+            role: "switch",
+            class: "switch",
+            "aria-checked": String(on),
+            disabled: unavailable || lastRetriever,
+            onClick: () => setRetrieval({ [stage.key]: !values[stage.key] }),
+        }, h("span", { class: "switch__thumb" }))
+    );
+}
+
+function pipelineDiagram(values) {
+    const node = (label, on) => h("span", { class: ["pd__node", on ? "" : "pd__node--off"], text: label });
+    const arrow = () => h("span", { class: "pd__arrow", "aria-hidden": "true", text: "→" });
+    const both = values.use_bm25 && values.use_dense;
+    return h(
+        "div",
+        { class: "pd", role: "img", "aria-label": `Pipeline: ${describePipeline(values)}` },
+        node("Router", values.router), arrow(),
+        node("Rewrite", values.rewrite), arrow(),
+        h("span", { class: "pd__stack" }, node("BM25", values.use_bm25), node("Dense", values.use_dense)), arrow(),
+        node(both ? (values.use_fusion ? "RRF" : "Interleave") : "Fusion", both), arrow(),
+        node("Rerank", values.use_rerank), arrow(),
+        node(`Top ${values.final_k}`, true)
     );
 }
 
@@ -419,8 +494,26 @@ function renderSettings(state) {
     const values = state.retrieval;
     const current = activePreset(values);
     const isDefault = Object.entries(DEFAULT_RETRIEVAL).every(([k, v]) => values[k] === v);
+    const sliderFor = (key) => {
+        const stageKey = RETRIEVAL_LIMITS[key].stage;
+        const stage = PIPELINE_STAGES.find((x) => x.key === stageKey);
+        const off = stageKey ? !values[stageKey] || (stage && stageUnavailable(stage, values)) : false;
+        return slider(key, values[key], off);
+    };
     render(
         panels.settings,
+        section(
+            "Model",
+            h("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: openUsageDialog }, icon("activity", "icon--sm"), "Usage & cost"),
+            h("button", { type: "button", class: "model-card", onClick: openModelSettings },
+                icon("cpu"),
+                h("span", { class: "model-card__text" },
+                    h("span", { class: "model-card__name", text: currentModelLabel() }),
+                    h("span", { class: "model-card__hint", text: "Change provider, model or API key" })
+                ),
+                icon("chevron-right", "icon--sm")
+            )
+        ),
         section(
             "Presets",
             null,
@@ -438,11 +531,17 @@ function renderSettings(state) {
             )
         ),
         section(
-            "Hybrid retrieval",
+            "Pipeline stages",
             isDefault ? null : h("button", { type: "button", class: "btn btn--ghost btn--sm", text: "Reset", onClick: () => setRetrieval(DEFAULT_RETRIEVAL) }),
-            Object.keys(RETRIEVAL_LIMITS).map((k) => slider(k, values[k]))
+            pipelineDiagram(values),
+            h("div", { class: "stage-switches" }, PIPELINE_STAGES.map((st) => stageSwitch(st, values)))
         ),
-        h("p", { class: "panel-note", style: { marginTop: "16px" }, text: "Settings are saved in this browser and applied to every new question. Compare traces in the Pipeline tab to see how they affect latency." })
+        section(
+            "Parameters",
+            null,
+            Object.keys(RETRIEVAL_LIMITS).map(sliderFor)
+        ),
+        h("p", { class: "panel-note", style: { marginTop: "16px" }, text: "Saved in this browser and applied to every new question and evaluation run. Open the Trace tab to see what each stage did." })
     );
 }
 
@@ -458,7 +557,7 @@ export function initInspector() {
         renderLibrary.last = s.currentCollection;
         renderLibrary(s);
     });
-    store.subscribe((s) => s.retrieval, (_, s) => renderSettings(s));
+    store.watch([(s) => s.retrieval, (s) => s.llmVersion], renderSettings);
 
     const st = store.get();
     renderSources(st);

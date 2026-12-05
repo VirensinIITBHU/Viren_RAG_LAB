@@ -300,3 +300,9 @@ dialog.dialog[open] {
         animation: none;
     }
 }
+
+/* An answer re-rendered in place (feedback, loaded trace): no animation. */
+.msg--static,
+.msg--static .msg__meta {
+    animation: none;
+}

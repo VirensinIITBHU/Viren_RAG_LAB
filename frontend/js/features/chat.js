@@ -14,6 +14,9 @@ import * as actions from "../actions.js";
 import { shell } from "./shell.js";
 import { openUploadDialog } from "./upload.js";
 import { openCreateCollectionDialog } from "./collections.js";
+import { formatCost, formatTokens } from "./trace.js";
+import { llmLabel } from "../llm-store.js";
+import { openDialog } from "../ui/dialog.js";
 
 const scroller = document.getElementById("conversation");
 const log = document.getElementById("messages");
@@ -275,13 +278,34 @@ function assistantMessage(msg) {
         meta.append(
             h(
                 "button",
-                { type: "button", class: "chip", title: "View pipeline latency", onClick: () => openInspectorFor(msg.id, "pipeline") },
+                { type: "button", class: "chip", title: "View the pipeline trace", onClick: () => openInspectorFor(msg.id, "pipeline") },
                 icon("activity"),
                 formatDuration(msg.clientMs)
             )
         );
     }
-    meta.append(h("div", { class: "msg__actions" }, copyButton(() => toPlainText(msg.content))));
+    if (msg.usage?.total_tokens) {
+        const cost = msg.cost ?? null;
+        meta.append(
+            h(
+                "button",
+                {
+                    type: "button",
+                    class: "chip",
+                    title: `${msg.usage.prompt_tokens} input + ${msg.usage.completion_tokens} output tokens${msg.usage.estimated ? " (estimated)" : ""}. Cost is an estimate.`,
+                    onClick: () => openInspectorFor(msg.id, "pipeline"),
+                },
+                icon("coins"),
+                `${formatTokens(msg.usage.total_tokens)} tok · ${formatCost(cost, { partial: msg.usage.cost_partial })}`
+            )
+        );
+    }
+    if (msg.llm?.model) {
+        meta.append(h("span", { class: "chip chip--quiet", title: `${msg.llm.provider_label || msg.llm.provider}: ${msg.llm.model}` }, icon("cpu"), llmLabel(msg.llm)));
+    }
+    const actionsEl = h("div", { class: "msg__actions" }, copyButton(() => toPlainText(msg.content)));
+    if (msg.serverId) actionsEl.append(...feedbackButtons(msg));
+    meta.append(actionsEl);
 
     return h(
         "article",
@@ -289,6 +313,52 @@ function assistantMessage(msg) {
         avatar,
         h("div", { class: "msg__body" }, prose, note, meta)
     );
+}
+
+function feedbackButtons(msg) {
+    const up = msg.feedback === 1;
+    const down = msg.feedback === -1;
+    return [
+        h("button", {
+            type: "button",
+            class: ["icon-btn icon-btn--sm feedback-btn", up ? "is-on" : ""],
+            "aria-pressed": String(up),
+            "aria-label": up ? "Marked helpful (click to clear)" : "Helpful",
+            "data-tooltip": "Helpful",
+            onClick: () => actions.setFeedback(msg.id, up ? 0 : 1),
+        }, icon("thumbs-up")),
+        h("button", {
+            type: "button",
+            class: ["icon-btn icon-btn--sm feedback-btn", down ? "is-on" : ""],
+            "aria-pressed": String(down),
+            "aria-label": down ? "Marked not helpful (click to clear)" : "Not helpful",
+            "data-tooltip": "Not helpful",
+            onClick: () => (down ? actions.setFeedback(msg.id, 0) : askWhyNotHelpful(msg)),
+        }, icon("thumbs-down")),
+    ];
+}
+
+async function askWhyNotHelpful(msg) {
+    const note = h("textarea", { class: "textarea", rows: 3, maxLength: 2000, placeholder: "Optional: what was wrong? (wrong source, missed detail, hallucination…)", "aria-label": "What was wrong" });
+    const result = await openDialog({
+        title: "What went wrong?",
+        description: "Your note is saved with this answer and its trace.",
+        body: note,
+        onOpen: () => note.focus(),
+        actions: ({ close, form }) => {
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                close("save");
+            });
+            return [
+                h("button", { type: "button", class: "btn btn--ghost", text: "Skip", onClick: () => close("skip") }),
+                h("button", { type: "submit", class: "btn btn--primary", text: "Save feedback" }),
+            ];
+        },
+    });
+    if (result === "save" || result === "skip") {
+        actions.setFeedback(msg.id, -1, result === "save" ? note.value.trim() || null : null);
+    }
 }
 
 function openInspectorFor(messageId, tab) {
@@ -389,7 +459,7 @@ function renderConversation(state) {
                     continue;
                 }
                 const el = assistantMessage(msg);
-                if (wasStreaming) el.classList.add("msg--settled");
+                el.classList.add(wasStreaming ? "msg--settled" : "msg--static");
                 existing.replaceWith(el);
                 nodes.set(msg.id, el);
                 rendered.set(msg.id, msg);
