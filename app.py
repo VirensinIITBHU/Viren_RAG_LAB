@@ -22,6 +22,7 @@ from sqlalchemy.orm import joinedload, Session
 
 from auth import CurrentUser, get_current_user
 from upload import router as upload_router
+from chat_stream import router as chat_stream_router
 from generate import generate_answer
 from retrieve import get_qdrant_client
 from retrieve_bm25 import invalidate_collection_cache
@@ -100,6 +101,7 @@ def startup():
     print("FirstRAG API Started")
 
 app.include_router(upload_router, tags=["Upload"])
+app.include_router(chat_stream_router, tags=["Chat"])
 
 # ==================================================
 # REQUEST MODELS
