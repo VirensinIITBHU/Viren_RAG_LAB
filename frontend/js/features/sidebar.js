@@ -47,6 +47,16 @@ function navItem({ label, iconName, current, onSelect, menuItems, menuLabel }) {
     );
 }
 
+/** Lists slide in once, when the first real data arrives, not on every re-render. */
+let introPlayed = false;
+function playIntro() {
+    if (introPlayed) return;
+    introPlayed = true;
+    const sidebar = document.getElementById("sidebar");
+    sidebar.classList.add("sidebar--intro");
+    setTimeout(() => sidebar.classList.remove("sidebar--intro"), 1200);
+}
+
 /* ----------------------------- Collections ------------------------------ */
 
 function renderCollections() {
@@ -62,6 +72,7 @@ function renderCollections() {
         return;
     }
 
+    playIntro();
     render(
         collectionList,
         collections.map((c) =>

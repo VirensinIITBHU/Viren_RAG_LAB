@@ -47,8 +47,25 @@ export const shell = {
         if (!desktopMq.matches) setInspector(false);
     },
     toggleTheme() {
-        const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-        document.documentElement.dataset.theme = next;
+        const root = document.documentElement;
+        const next = root.dataset.theme === "light" ? "dark" : "light";
+        const apply = () => {
+            root.dataset.theme = next;
+        };
+        // Grow the new theme out of the toggle button as a circle where supported.
+        const btn = document.querySelector('[data-action="toggle-theme"]');
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (document.startViewTransition && btn && !reduce) {
+            const r = btn.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            const y = r.top + r.height / 2;
+            root.style.setProperty("--vt-x", `${x}px`);
+            root.style.setProperty("--vt-y", `${y}px`);
+            root.style.setProperty("--vt-r", `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
+            document.startViewTransition(apply);
+        } else {
+            apply();
+        }
         // Stored raw (not JSON) because the inline boot script in index.html reads it.
         try {
             localStorage.setItem("vrl.theme", next);
