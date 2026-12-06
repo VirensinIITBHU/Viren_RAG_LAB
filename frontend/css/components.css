@@ -1110,38 +1110,7 @@ button.chip:hover {
     font-weight: 600;
 }
 
-/* Source cards */
-.source-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-}
-
-.source-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    transition: border-color var(--dur-base), box-shadow var(--dur-base), background var(--dur-base);
-}
-
-.source-card:hover {
-    border-color: var(--border-strong);
-}
-
-.source-card[data-highlight="true"] {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.source-card__head {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-3);
-    width: 100%;
-    padding: var(--space-3);
-    text-align: left;
-}
-
+/* Citation number badge (also used in citation previews) */
 .source-card__num {
     display: grid;
     place-items: center;
@@ -1154,55 +1123,6 @@ button.chip:hover {
     font-weight: 600;
     color: var(--accent);
     background: var(--accent-soft);
-}
-
-.source-card__info {
-    flex: 1;
-    min-width: 0;
-}
-
-.source-card__title {
-    font-size: var(--text-sm);
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.source-card__meta {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: 2px;
-    font-size: var(--text-2xs);
-    color: var(--text-muted);
-}
-
-.source-card__chevron {
-    color: var(--text-muted);
-    transition: transform var(--dur-base) var(--ease-out);
-    margin-top: 2px;
-}
-
-.source-card[data-open="true"] .source-card__chevron {
-    transform: rotate(180deg);
-}
-
-.source-card__text {
-    /* Bottom spacing as margin, not padding, so line-clamp doesn't reveal a partial line. */
-    margin: 0 var(--space-3) var(--space-3) calc(var(--space-3) + 22px + var(--space-3));
-    font-size: var(--text-xs);
-    line-height: var(--leading-relaxed);
-    color: var(--text-secondary);
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.source-card:not([data-open="true"]) .source-card__text {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
 }
 
 .score {

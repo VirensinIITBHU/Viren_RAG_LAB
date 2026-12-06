@@ -167,27 +167,31 @@
     transform: scale(0.96);
 }
 
-.source-card {
-    transition: border-color 260ms, box-shadow 360ms var(--spring), transform 360ms var(--spring), background 260ms;
+.src-card {
+    transition: border-color 260ms, box-shadow 360ms var(--spring), background 260ms;
 }
 
-.source-list--enter .source-card {
+.src-list--enter .src-card {
     animation: enter-up 540ms var(--spring) both;
 }
 
-.source-list--enter .source-card:nth-child(2) { animation-delay: 50ms; }
-.source-list--enter .source-card:nth-child(3) { animation-delay: 100ms; }
-.source-list--enter .source-card:nth-child(4) { animation-delay: 150ms; }
-.source-list--enter .source-card:nth-child(5) { animation-delay: 200ms; }
-.source-list--enter .source-card:nth-child(n + 6) { animation-delay: 250ms; }
+.src-list--enter .src-card:nth-child(2) { animation-delay: 50ms; }
+.src-list--enter .src-card:nth-child(3) { animation-delay: 100ms; }
+.src-list--enter .src-card:nth-child(4) { animation-delay: 150ms; }
+.src-list--enter .src-card:nth-child(5) { animation-delay: 200ms; }
+.src-list--enter .src-card:nth-child(n + 6) { animation-delay: 250ms; }
 
-.source-card__text {
-    transition: color 260ms;
+.src-list--enter .src-meter__bar.is-on {
+    animation: enter-up 420ms var(--spring) 220ms both;
 }
 
-.source-list--enter .score__fill {
-    transform-origin: left;
-    animation: grow-x 900ms var(--spring) 200ms both;
+.src-card--pulse {
+    animation: src-pulse 1200ms var(--ease-out) 1;
+}
+
+@keyframes src-pulse {
+    0% { box-shadow: 0 0 0 0 var(--accent-ring); }
+    100% { box-shadow: 0 0 0 10px transparent; }
 }
 
 /* -------------------------------- Buttons -------------------------------- */

@@ -22,4 +22,4 @@
 }
 .brand__logo, .msg__avatar, .empty__logo, .auth__brand img { box-shadow: 0 0 0 1px var(--border-strong), 0 0 40px 2px var(--aurora-1); }
 .main { box-shadow: var(--shadow-lg), 0 0 0 1px var(--border), 0 0 80px -30px var(--accent-ring); }
-.score__fill { background: var(--accent-grad); }
+.src-meter__bar.is-on { background: var(--accent-grad); }

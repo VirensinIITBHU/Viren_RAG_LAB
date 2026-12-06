@@ -36,7 +36,7 @@
 .source-card__num, .account__avatar { background: var(--surface-3); color: var(--text); box-shadow: none; }
 .cite { background: transparent; border: 1px solid var(--accent-soft); color: var(--accent); }
 .cite:hover, .cite[data-active="true"] { background: var(--accent); color: #fff; box-shadow: none; }
-.score__fill { background: var(--accent); }
+.src-meter__bar.is-on { background: var(--accent); }
 .nav-item[aria-current="true"]::before { background: var(--accent); box-shadow: none; }
 .empty__logo { animation: none; box-shadow: 0 0 0 1px var(--border-strong); }
 .brand__logo, .msg__avatar, .auth__brand img { box-shadow: 0 0 0 1px var(--border-strong); }

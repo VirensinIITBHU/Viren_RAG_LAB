@@ -11,7 +11,9 @@ import { openModelSettings, currentModelLabel } from "./llm-settings.js";
 import { h, icon, render, debounce } from "../ui/dom.js";
 import {
     clamp, formatDate, normalizeSource, pluralize, scoreToFraction, splitDuration, storage, formatDuration,
+    citedSourceNumbers, copyToClipboard, prettyDocTitle, SCORE_TYPES,
 } from "../ui/format.js";
+import { toast } from "../ui/toast.js";
 import { openUploadDialog } from "./upload.js";
 
 const tabs = Array.from(document.querySelectorAll('#inspector [role="tab"]'));
@@ -75,59 +77,122 @@ function initTabs() {
 
 /* ------------------------------- Sources -------------------------------- */
 
-function sourceCard(s, allScores, highlighted) {
+const SENTENCE_END = /[.!?…)"'”’\]]\s*$/;
+
+function snippetText(text, open) {
+    const t = String(text || "").trim();
+    if (!t) return "No text preview available.";
+    // Chunks are cut by size, so they often start or end mid-sentence: say so.
+    const lead = /^[a-z0-9,;:)\]]/.test(t) ? "…" : "";
+    const tail = open && !SENTENCE_END.test(t) ? "…" : "";
+    return lead + t + tail;
+}
+
+function relevanceMeter(s, allScores) {
+    const frac = scoreToFraction(s.score, allScores);
+    const filled = Math.max(1, Math.round(frac * 5));
+    const type = SCORE_TYPES[s.scoreType] || null;
+    const tip = `${type ? type.hint : "Relevance score; higher is more relevant."} Bars are relative to this answer's best passage. Raw score: ${s.score.toFixed(4)}`;
+    return h(
+        "span",
+        { class: "src-meter", title: tip, "aria-label": `Relevance ${filled} of 5, raw score ${s.score.toFixed(3)}` },
+        h("span", { class: "src-meter__bars", "aria-hidden": "true" },
+            [0, 1, 2, 3, 4].map((i) => h("span", { class: ["src-meter__bar", i < filled ? "is-on" : ""] }))),
+        h("span", { class: "src-meter__value mono", text: s.score.toFixed(3) }),
+        type ? h("span", { class: "src-chip", text: type.label }) : null
+    );
+}
+
+function documentFilename(title, state) {
+    const docs = state.stats?.document_list || [];
+    return docs.find((d) => d.replace(/\.pdf$/i, "") === title) || docs.find((d) => d === title) || `${title}.pdf`;
+}
+
+function sourceCard(s, ctx) {
+    const { allScores, highlighted, cited, state } = ctx;
     const card = h("article", {
-        class: "source-card",
+        class: ["src-card", cited ? "src-card--cited" : "", highlighted ? "src-card--pulse" : ""],
         id: `source-${s.n}`,
         dataset: { highlight: String(highlighted), open: String(highlighted) },
     });
     const textId = `source-text-${s.n}`;
+    const text = h("p", { class: "src-card__text", id: textId, text: snippetText(s.text, highlighted) });
+
+    const toggle = () => {
+        const open = card.dataset.open !== "true";
+        card.dataset.open = String(open);
+        head.setAttribute("aria-expanded", String(open));
+        text.textContent = snippetText(s.text, open);
+    };
+
     const head = h(
         "button",
-        {
-            type: "button",
-            class: "source-card__head",
-            "aria-expanded": String(highlighted),
-            "aria-controls": textId,
-            onClick: () => {
-                const open = card.dataset.open !== "true";
-                card.dataset.open = String(open);
-                head.setAttribute("aria-expanded", String(open));
-            },
-        },
-        h("span", { class: "source-card__num", text: String(s.n) }),
+        { type: "button", class: "src-card__head", "aria-expanded": String(highlighted), "aria-controls": textId, onClick: toggle },
         h(
             "span",
-            { class: "source-card__info" },
-            h("span", { class: "source-card__title", title: s.title, text: s.title }),
-            h(
-                "span",
-                { class: "source-card__meta" },
-                s.page !== null ? h("span", { text: `p. ${s.page}` }) : null,
-                s.score !== null
-                    ? h(
-                        "span",
-                        { class: "score", title: "Cross-encoder relevance score" },
-                        h("span", { class: "score__bar" }, h("span", { class: "score__fill", style: { width: `${Math.round(scoreToFraction(s.score, allScores) * 100)}%` } })),
-                        h("span", { class: "mono", text: s.score.toFixed(3) })
-                    )
-                    : null
-            )
+            { class: "src-card__row" },
+            h("span", { class: "src-card__rank mono", text: `#${s.n}` }),
+            icon("file", "icon--sm src-card__icon"),
+            h("span", { class: "src-card__title", title: s.title, text: s.displayTitle }),
+            s.version ? h("span", { class: "src-card__ver mono", text: s.version }) : null,
+            s.page !== null ? h("span", { class: "src-card__page", text: `p. ${s.page}` }) : null,
+            icon("chevron-down", "src-card__chevron icon--sm")
         ),
-        icon("chevron-down", "source-card__chevron icon--sm")
+        h(
+            "span",
+            { class: "src-card__row src-card__row--meta" },
+            cited
+                ? h("span", { class: "src-cited", title: "The answer cites this passage" }, icon("check", "icon--sm"), "Cited")
+                : h("span", { class: "src-uncited", title: "Retrieved but not cited in the answer", text: "Not cited" }),
+            s.score !== null ? relevanceMeter(s, allScores) : null
+        )
     );
-    card.append(head, h("div", { class: "source-card__text", id: textId, text: s.text || "No text preview available." }));
+
+    const copyBtn = h("button", {
+        type: "button",
+        class: "btn btn--ghost btn--sm",
+        onClick: async () => {
+            const ok = await copyToClipboard(s.text || "");
+            if (ok) toast.success("Passage copied");
+            else toast.error("Couldn't copy to clipboard");
+        },
+    }, icon("copy", "icon--sm"), "Copy");
+
+    const actionsRow = h(
+        "div",
+        { class: "src-card__actions" },
+        copyBtn,
+        h("button", { type: "button", class: "btn btn--ghost btn--sm", title: "Browse every chunk of this document", onClick: () => openChunkBrowser(documentFilename(s.title, state)) },
+            icon("library", "icon--sm"), "Open document"),
+        h("button", { type: "button", class: "btn btn--ghost btn--sm", title: "See how this passage moved through the pipeline", onClick: () => store.set({ activeTab: "pipeline" }) },
+            icon("activity", "icon--sm"), "Trace"),
+        s.chunkId !== null && s.chunkId !== undefined
+            ? h("span", { class: "src-card__chunk mono", title: "Chunk id", text: String(s.chunkId) })
+            : null
+    );
+
+    card.append(head, h("div", { class: "src-card__body" }, text, actionsRow));
     return card;
 }
 
 // What the Sources panel last showed, so streaming updates don't rebuild it.
-let shownSources = { msg: undefined, sources: undefined, highlight: undefined };
+let shownSources = { msg: undefined, sources: undefined, highlight: undefined, cited: undefined, filter: undefined };
+// Panel filter: "all" | "cited", plus an optional document. Reset per answer.
+let sourceFilter = { msg: undefined, mode: "all", doc: null };
 
-function renderSources(state) {
+function renderSources(state, force = false) {
     const msg = selectedMessage(state);
+    const cited = citedSourceNumbers(msg?.content);
+    const citedKey = [...cited].sort((a, b) => a - b).join(",");
+    if (sourceFilter.msg !== msg?.id) sourceFilter = { msg: msg?.id, mode: "all", doc: null };
+    const filterKey = `${sourceFilter.mode}|${sourceFilter.doc ?? ""}`;
     const prev = shownSources;
-    if (prev.msg === msg?.id && prev.sources === msg?.sources && prev.highlight === state.highlightSource) return;
-    shownSources = { msg: msg?.id, sources: msg?.sources, highlight: state.highlightSource };
+    if (
+        !force &&
+        prev.msg === msg?.id && prev.sources === msg?.sources && prev.highlight === state.highlightSource &&
+        prev.cited === citedKey && prev.filter === filterKey
+    ) return;
+    shownSources = { msg: msg?.id, sources: msg?.sources, highlight: state.highlightSource, cited: citedKey, filter: filterKey };
     // Cards animate in only when a different answer's sources appear.
     const enter = prev.msg !== msg?.id || prev.sources !== msg?.sources;
     if (!msg) {
@@ -148,14 +213,82 @@ function renderSources(state) {
         );
         return;
     }
+
     const scores = sources.map((s) => s.score);
-    const docs = new Set(sources.map((s) => s.title)).size;
+    const isCited = (s) => cited.has(s.n);
+    const citedCount = sources.filter(isCited).length;
+    const docCounts = new Map();
+    for (const s of sources) docCounts.set(s.title, (docCounts.get(s.title) || 0) + 1);
+    const types = [...new Set(sources.map((s) => s.scoreType).filter(Boolean))];
+    const method = types.length === 1 ? SCORE_TYPES[types[0]]?.method : null;
+    const pipelineLabel = msg.pipelineLabel || null;
+
+    if (sourceFilter.mode === "cited" && !citedCount) sourceFilter.mode = "all";
+    const visible = sources.filter((s) =>
+        (sourceFilter.mode === "all" || isCited(s)) && (!sourceFilter.doc || s.title === sourceFilter.doc));
+
+    const setFilter = (patch) => {
+        Object.assign(sourceFilter, patch);
+        renderSources(store.get(), true);
+    };
+
+    const stat = (value, label) => h("span", { class: "src-summary__stat" }, h("strong", { text: String(value) }), ` ${label}`);
+    const summary = h(
+        "div",
+        { class: "src-summary" },
+        h(
+            "div",
+            { class: "src-summary__stats" },
+            stat(sources.length, sources.length === 1 ? "passage" : "passages"),
+            h("span", { class: "src-summary__dot", "aria-hidden": "true" }),
+            stat(docCounts.size, docCounts.size === 1 ? "document" : "documents"),
+            h("span", { class: "src-summary__dot", "aria-hidden": "true" }),
+            stat(citedCount, "cited")
+        ),
+        method || pipelineLabel
+            ? h("div", { class: "src-summary__method" }, icon("route", "icon--sm"), h("span", { text: [method, pipelineLabel].filter(Boolean).join(" · ") }))
+            : null,
+        citedCount
+            ? h(
+                "div",
+                { class: "src-filter", role: "radiogroup", "aria-label": "Show passages" },
+                [["all", `All ${sources.length}`], ["cited", `Cited ${citedCount}`]].map(([mode, label]) =>
+                    h("button", {
+                        type: "button",
+                        role: "radio",
+                        class: "src-filter__btn",
+                        "aria-checked": String(sourceFilter.mode === mode),
+                        onClick: () => setFilter({ mode }),
+                        text: label,
+                    }))
+            )
+            : null,
+        docCounts.size > 1
+            ? h(
+                "div",
+                { class: "src-docs", "aria-label": "Filter by document" },
+                [...docCounts].map(([title, count]) =>
+                    h("button", {
+                        type: "button",
+                        class: "src-doc",
+                        "aria-pressed": String(sourceFilter.doc === title),
+                        title: sourceFilter.doc === title ? "Show all documents" : `Only passages from ${title}`,
+                        onClick: () => setFilter({ doc: sourceFilter.doc === title ? null : title }),
+                    }, icon("file", "icon--sm"), h("span", { class: "src-doc__name", text: prettyDocTitle(title).title }), h("span", { class: "src-doc__count mono", text: String(count) })))
+            )
+            : null
+    );
+
     render(
         panels.sources,
-        section(
-            `${pluralize(sources.length, "passage")}`,
-            h("span", { class: "panel-note", text: `from ${pluralize(docs, "document")}` }),
-            h("div", { class: ["source-list", enter ? "source-list--enter" : ""] }, sources.map((s) => sourceCard(s, scores, s.n === state.highlightSource)))
+        h(
+            "section",
+            { class: "panel-section" },
+            summary,
+            visible.length
+                ? h("div", { class: ["src-list", enter ? "src-list--enter" : ""] },
+                    visible.map((s) => sourceCard(s, { allScores: scores, highlighted: s.n === state.highlightSource, cited: isCited(s), state })))
+                : h("div", { class: "src-empty muted", text: "No passages match this filter." })
         )
     );
     if (state.highlightSource) {

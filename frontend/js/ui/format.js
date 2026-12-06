@@ -110,16 +110,47 @@ export function clamp(n, min, max) {
 /** Normalises a backend source object into a consistent shape. */
 export function normalizeSource(source, index) {
     const s = source || {};
+    const title = s.paper_name || s.filename || s.source || "Unknown document";
+    const pretty = prettyDocTitle(title);
     return {
         n: index + 1,
         id: s.source_id || `SOURCE_${index + 1}`,
-        title: s.paper_name || s.filename || s.source || "Unknown document",
+        title,
+        displayTitle: pretty.title,
+        version: pretty.version,
+        kind: pretty.kind,
         page: s.page ?? s.page_number ?? null,
         score: Number.isFinite(Number(s.score)) ? Number(s.score) : null,
+        scoreType: s.score_type || null,
         text: s.content || s.text || "",
         chunkId: s.chunk_id ?? null,
     };
 }
+
+const ARXIV_RE = /^(\d{4}\.\d{4,5})(v\d+)?$/i;
+
+/** Readable document name: "2005.11401v4" → arXiv 2005.11401 (v4); "my_paper-final.pdf" → "my paper final". */
+export function prettyDocTitle(name) {
+    const stem = String(name || "").trim().replace(/\.pdf$/i, "");
+    const arxiv = stem.match(ARXIV_RE);
+    if (arxiv) return { title: `arXiv ${arxiv[1]}`, version: arxiv[2] || null, kind: "arxiv" };
+    const title = stem.replace(/[_]+/g, " ").replace(/\s{2,}/g, " ").trim() || "Untitled document";
+    return { title, version: null, kind: "file" };
+}
+
+/** Source numbers an answer cites as SOURCE_n (any of the citation forms the renderer accepts). */
+export function citedSourceNumbers(markdown) {
+    const out = new Set();
+    for (const m of String(markdown || "").matchAll(/SOURCE[_ ]?(\d+)/gi)) out.add(Number(m[1]));
+    return out;
+}
+
+export const SCORE_TYPES = {
+    rerank: { label: "Rerank", method: "Ranked by cross-encoder reranker", hint: "Cross-encoder relevance (logit); higher is more relevant." },
+    rrf: { label: "RRF", method: "Ranked by reciprocal rank fusion", hint: "Reciprocal rank fusion of BM25 and dense ranks; higher is better." },
+    bm25: { label: "BM25", method: "Ranked by BM25 keyword match", hint: "BM25 keyword score; higher is more relevant." },
+    cosine: { label: "Cosine", method: "Ranked by dense vector similarity", hint: "Cosine similarity of embeddings (−1..1); higher is more similar." },
+};
 
 /** Maps a cross-encoder logit (unbounded) to 0..1 for visualisation only. */
 export function scoreToFraction(score, all) {

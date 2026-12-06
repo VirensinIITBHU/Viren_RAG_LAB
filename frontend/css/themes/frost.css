@@ -34,5 +34,5 @@
 .main { backdrop-filter: blur(30px) saturate(170%); -webkit-backdrop-filter: blur(30px) saturate(170%); border-radius: 28px; }
 .topbar { background: transparent; }
 .composer__box { border-radius: 28px; backdrop-filter: blur(20px); }
-.source-card { backdrop-filter: blur(16px); }
+.src-card { backdrop-filter: blur(16px); }
 .empty__title { font-weight: 700; letter-spacing: -0.04em; }
