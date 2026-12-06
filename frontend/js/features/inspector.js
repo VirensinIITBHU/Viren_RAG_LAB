@@ -15,6 +15,8 @@ import {
 } from "../ui/format.js";
 import { toast } from "../ui/toast.js";
 import { openUploadDialog } from "./upload.js";
+import { chunkingLabel } from "./chunking.js";
+import { api } from "../api.js";
 
 const tabs = Array.from(document.querySelectorAll('#inspector [role="tab"]'));
 const panels = {
@@ -453,6 +455,26 @@ function renderLegacyPipeline(state, msg) {
 /* ------------------------------- Library -------------------------------- */
 
 let libraryFilter = "";
+// Per-document chunking details, cached per collection + document count.
+const docDetails = { key: null, map: null, pending: null };
+
+function loadDocDetails(collection, count, onLoad) {
+    const key = `${collection}:${count}`;
+    if (docDetails.key === key) {
+        if (docDetails.map) return docDetails.map;
+        return null;
+    }
+    docDetails.key = key;
+    docDetails.map = null;
+    api.collectionDocuments(collection)
+        .then((data) => {
+            if (docDetails.key !== key) return;
+            docDetails.map = Object.fromEntries((data.documents || []).map((d) => [d.filename, d]));
+            onLoad();
+        })
+        .catch(() => { /* older backend without the endpoint: no badges */ });
+    return null;
+}
 
 function renderLibrary(state) {
     const { currentCollection, stats, collections } = state;
@@ -474,14 +496,17 @@ function renderLibrary(state) {
 
     const listEl = h("div", { class: "doc-list", role: "list" });
     const renderDocs = () => {
+        const details = loadDocDetails(currentCollection, docs.length, () => renderDocs()) || {};
         const q = libraryFilter.toLowerCase();
         const shown = docs.filter((d) => d.toLowerCase().includes(q));
         render(
             listEl,
             shown.length
                 ? shown.map((d) => h("div", { role: "listitem" },
-                    h("button", { type: "button", class: "doc-item doc-item--btn", title: `Browse the chunks of ${d}`, onClick: () => openChunkBrowser(d) },
-                        icon("file"), h("span", { class: "doc-item__name", text: d }), icon("chevron-right", "icon--sm doc-item__go"))))
+                    h("button", { type: "button", class: "doc-item doc-item--btn", title: `Browse the chunks of ${d}`, onClick: () => openChunkBrowser(d, details[d]) },
+                        icon("file"), h("span", { class: "doc-item__name", text: d }),
+                        details[d] ? h("span", { class: "doc-item__chunk", title: "Chunking strategy", text: `${details[d].chunk_count} · ${chunkingLabel(details[d].chunking)}` }) : null,
+                        icon("chevron-right", "icon--sm doc-item__go"))))
                 : h("div", { class: "doc-item muted", text: docs.length ? "No documents match your filter." : "No documents uploaded yet." })
         );
     };

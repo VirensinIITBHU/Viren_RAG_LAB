@@ -190,6 +190,7 @@ def create_collection(
 def embed_collection(
     collection_name: str,
     pdf_directory: str,
+    chunking=None,
 ):
 
     start = (
@@ -210,6 +211,7 @@ def embed_collection(
 
     total_vectors = 0
     per_document = Counter()
+    chunk_stats = {}
 
     for batch in chunk_batches(
 
@@ -218,6 +220,12 @@ def embed_collection(
 
         batch_size=
         EMBED_BATCH_SIZE,
+
+        chunking=
+        chunking,
+
+        stats=
+        chunk_stats,
     ):
 
         texts = [
@@ -276,9 +284,14 @@ def embed_collection(
                             "chunk_id"
                         ),
 
-                        "parent_id":
+                        "chunk_strategy":
                         doc.metadata.get(
-                            "parent_id"
+                            "chunk_strategy"
+                        ),
+
+                        "tokens":
+                        doc.metadata.get(
+                            "tokens"
                         ),
 
                         "chunk_type":
@@ -339,6 +352,13 @@ def embed_collection(
         # paper_name (PDF file stem) -> number of chunks indexed
         "per_document":
         dict(per_document),
+
+        # paper_name -> chunk metrics summary
+        "chunk_stats":
+        chunk_stats,
+
+        "chunking":
+        (chunking.model_dump() if chunking is not None else None),
     }
 
 

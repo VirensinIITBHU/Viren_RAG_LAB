@@ -99,7 +99,9 @@ async function request(path, { method = "GET", body, timeout = config.requestTim
             const init = { method, signal: controller.signal, headers: { Accept: "application/json", ...(headers || {}) } };
             const token = await getAccessToken();
             if (token) init.headers.Authorization = `Bearer ${token}`;
-            if (body !== undefined) {
+            if (body instanceof FormData) {
+                init.body = body; // the browser sets the multipart boundary
+            } else if (body !== undefined) {
                 init.headers["Content-Type"] = "application/json";
                 init.body = JSON.stringify(body);
             }
@@ -159,7 +161,7 @@ const seg = (value) => encodeURIComponent(String(value));
  * Multipart upload with progress reporting (fetch has no upload progress).
  * @param {string} collection
  * @param {File[]} files
- * @param {{onProgress?: (fraction: number) => void, onUploaded?: () => void, signal?: AbortSignal}} [opts]
+ * @param {{onProgress?: (fraction: number) => void, onUploaded?: () => void, signal?: AbortSignal, chunking?: object}} [opts]
  */
 async function uploadDocuments(collection, files, opts = {}) {
     const token = await getAccessToken();
@@ -176,12 +178,13 @@ async function uploadDocuments(collection, files, opts = {}) {
     }
 }
 
-function sendUpload(collection, files, token, { onProgress, onUploaded, signal } = {}) {
+function sendUpload(collection, files, token, { onProgress, onUploaded, signal, chunking } = {}) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const form = new FormData();
         form.append("collection_name", collection);
         files.forEach((file) => form.append("files", file, file.name));
+        if (chunking) form.append("chunking", JSON.stringify(chunking));
 
         xhr.open("POST", `${config.apiBase}/collections/${seg(collection)}/add`);
         xhr.timeout = config.uploadTimeoutMs;
@@ -385,6 +388,17 @@ export const api = {
     evalCancelRun: (id) => request(`/eval/runs/${seg(id)}/cancel`, { method: "POST" }),
     evalDeleteRun: (id) => request(`/eval/runs/${seg(id)}`, { method: "DELETE" }),
     evalCompare: (a, b) => request(`/eval/compare?runs=${seg(a)},${seg(b)}`),
+
+    // Chunking
+    chunkingStrategies: () => request("/chunking/strategies"),
+    chunkingPreview: (files, configs, { semantic = false, signal } = {}) => {
+        const form = new FormData();
+        files.forEach((f) => form.append("files", f, f.name));
+        form.append("configs", JSON.stringify(configs));
+        form.append("semantic_metrics", semantic ? "true" : "false");
+        return request("/chunking/preview", { method: "POST", body: form, timeout: 300000, signal });
+    },
+    collectionDocuments: (collection) => request(`/collections/${seg(collection)}/documents`),
 
     uploadDocuments,
 };

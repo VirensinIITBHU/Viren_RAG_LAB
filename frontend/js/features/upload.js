@@ -10,6 +10,7 @@ import { openDialog } from "../ui/dialog.js";
 import { toast } from "../ui/toast.js";
 import { formatBytes, humanizeCollectionName, pluralize } from "../ui/format.js";
 import * as actions from "../actions.js";
+import { createChunkingPanel, chunkingLabel } from "./chunking.js";
 
 /** Must match GUEST_MAX_FILE_MB / GUEST_MAX_DOCUMENTS on the backend (upload.py). */
 const GUEST_MAX_FILE_MB = 10;
@@ -51,6 +52,7 @@ export async function openUploadDialog() {
     );
     const list = h("div", { class: "file-list", role: "list" });
     const status = h("div", { hidden: true });
+    const chunking = createChunkingPanel({ getFiles: () => files.filter((f) => !validateFile(f, existing) || existing.has(f.name)).filter((f) => /\.pdf$/i.test(f.name)) });
     let submitBtn;
     let cancelBtn;
 
@@ -166,7 +168,7 @@ export async function openUploadDialog() {
         description: `Add PDFs to “${humanizeCollectionName(collection)}”. They'll be chunked, embedded and indexed for hybrid search.`,
         wide: true,
         dismissible: () => !busy,
-        body: h("div", {}, dropzone, fileInput, list, status),
+        body: h("div", {}, dropzone, fileInput, list, chunking.el, status),
         actions: ({ close, form }) => {
             cancelBtn = h("button", {
                 type: "button",
@@ -192,10 +194,13 @@ export async function openUploadDialog() {
                 cancelBtn.textContent = "Cancel upload";
                 refresh();
                 showProgress("Uploading…", 0);
+                const chunkingCfg = chunking.getConfig();
+                chunking.el.open = false;
 
                 try {
                     const result = await api.uploadDocuments(collection, toSend, {
                         signal: controller.signal,
+                        chunking: chunkingCfg,
                         onProgress: (f) => showProgress("Uploading…", f),
                         onUploaded: () => {
                             showProgress("Indexing documents…", null);
@@ -204,10 +209,12 @@ export async function openUploadDialog() {
                     });
                     const added = result?.new_files?.length ?? 0;
                     const skipped = toSend.length - added;
+                    const chunks = result?.embedding?.embedded;
                     toast.success(
                         added ? `${pluralize(added, "document")} indexed` : "No new documents",
                         [
                             added ? `Ready to query in “${humanizeCollectionName(collection)}”.` : null,
+                            added && chunks ? `${pluralize(chunks, "chunk")} · ${chunkingLabel(chunkingCfg)}.` : null,
                             skipped ? `${pluralize(skipped, "file")} skipped (already present).` : null,
                         ].filter(Boolean).join(" ")
                     );

@@ -71,6 +71,7 @@ js/features/llm-settings.js   Model & API key dialog (Groq / OpenRouter, prices)
 js/features/trace.js          pipeline trace view (funnel, prompt, model calls, export)
 js/features/insights.js       chunk browser and Usage & cost dialogs
 js/features/eval.js           Evaluation lab (test sets, runs, metrics, compare)
+js/features/chunking.js       Chunking strategy panel in the upload dialog (preview, metrics, compare)
 css/engineer.css       styles for the AI-engineer features
 ```
 

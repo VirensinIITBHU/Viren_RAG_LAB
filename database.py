@@ -156,6 +156,21 @@ class Document(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     collection = relationship("Collection", back_populates="documents")
+    chunking = relationship("DocumentChunking", uselist=False, cascade="all, delete-orphan", back_populates="document")
+
+
+class DocumentChunking(Base):
+    """How a document was chunked (strategy + parameters) and its chunk metrics."""
+
+    __tablename__ = "document_chunking"
+
+    id = Column(Integer, primary_key=True, index=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    config = Column(Text, nullable=False)   # JSON ChunkingConfig
+    metrics = Column(Text, nullable=True)   # JSON summary (see chunking.summarize_for_storage)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    document = relationship("Document", back_populates="chunking")
 
 # --------------------------------------------------
 # CHAT SESSIONS
@@ -399,6 +414,8 @@ def delete_collection_records(db: Session, collection: Collection):
         db.query(ChatSession).filter(ChatSession.id.in_(session_ids)).delete(synchronize_session=False)
     for eval_set in db.query(EvalSet).filter(EvalSet.collection_id == collection.id).all():
         delete_eval_set_records(db, eval_set, commit=False)
+    document_ids = db.query(Document.id).filter(Document.collection_id == collection.id)
+    db.query(DocumentChunking).filter(DocumentChunking.document_id.in_(document_ids)).delete(synchronize_session=False)
     db.query(Document).filter(Document.collection_id == collection.id).delete(synchronize_session=False)
     db.delete(collection)
     db.commit()
@@ -427,16 +444,45 @@ def list_document_names(db: Session, collection_id: int):
         .order_by(Document.filename)
     ]
 
-def add_document(db: Session, collection_id: int, filename: str, chunk_count: int):
+def add_document(db: Session, collection_id: int, filename: str, chunk_count: int,
+                 chunking: dict | None = None, chunk_metrics: dict | None = None):
     document = Document(
         collection_id=collection_id,
         filename=filename,
         chunk_count=chunk_count,
     )
     db.add(document)
+    db.flush()
+    if chunking is not None:
+        db.add(DocumentChunking(
+            document_id=document.id,
+            config=json.dumps(chunking),
+            metrics=json.dumps(chunk_metrics) if chunk_metrics else None,
+        ))
     db.commit()
     db.refresh(document)
     return document
+
+
+def list_documents_detail(db: Session, collection_id: int):
+    """Documents with chunk counts and how each was chunked (None for older uploads)."""
+    rows = (
+        db.query(Document, DocumentChunking)
+        .outerjoin(DocumentChunking, DocumentChunking.document_id == Document.id)
+        .filter(Document.collection_id == collection_id)
+        .order_by(Document.filename)
+        .all()
+    )
+    return [
+        {
+            "filename": d.filename,
+            "chunk_count": d.chunk_count,
+            "created_at": d.created_at,
+            "chunking": json.loads(c.config) if c else None,
+            "chunk_metrics": json.loads(c.metrics) if c and c.metrics else None,
+        }
+        for d, c in rows
+    ]
 
 # --------------------------------------------------
 # SESSION HELPERS

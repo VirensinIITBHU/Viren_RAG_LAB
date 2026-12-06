@@ -6,10 +6,11 @@ import { store } from "../store.js";
 import { h, icon, render } from "../ui/dom.js";
 import { openDialog } from "../ui/dialog.js";
 import { formatCost, formatTokens } from "./trace.js";
+import { chunkingLabel } from "./chunking.js";
 
 /* ----------------------------- Chunk browser ----------------------------- */
 
-export async function openChunkBrowser(filename) {
+export async function openChunkBrowser(filename, detail = null) {
     const collection = store.get().currentCollection;
     if (!collection) return;
     const list = h("ol", { class: "chunk-list" });
@@ -27,7 +28,7 @@ export async function openChunkBrowser(filename) {
                     h("div", { class: "chunk__head" },
                         h("span", { class: "chunk__num", text: `#${total}` }),
                         c.page != null ? h("span", { class: "badge", text: `p. ${c.page}` }) : null,
-                        h("span", { class: "muted mono", text: `${c.chars} chars` }),
+                        h("span", { class: "muted mono", text: c.tokens != null ? `${c.tokens} tok · ${c.chars} chars` : `${c.chars} chars` }),
                         c.chunk_id != null ? h("span", { class: "chunk__id mono", title: "chunk_id (used in traces)", text: String(c.chunk_id) }) : null
                     ),
                     h("p", { class: "chunk__text", text: c.text })
@@ -48,7 +49,11 @@ export async function openChunkBrowser(filename) {
         title: filename,
         description: "The chunks this document was split into, exactly as retrieval sees them.",
         wide: true,
-        body: h("div", { class: "chunk-browser" }, list, footer),
+        body: h("div", { class: "chunk-browser" },
+            detail ? h("div", { class: "chunk-list__strategy" },
+                h("span", { class: "badge", text: chunkingLabel(detail.chunking) }),
+                detail.chunk_metrics ? h("span", { text: `${detail.chunk_metrics.chunks} chunks · avg ${Math.round(detail.chunk_metrics.tokens.mean)} tok · p95 ${Math.round(detail.chunk_metrics.tokens.p95)} · ${detail.chunk_metrics.clean_start_pct}% clean starts · ${detail.chunk_metrics.over_limit_pct}% over 512` }) : null) : null,
+            list, footer),
         onOpen: () => load(null),
         actions: ({ close }) => [h("button", { type: "button", class: "btn btn--primary", text: "Close", onClick: () => close() })],
     });

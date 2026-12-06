@@ -64,7 +64,7 @@ VirenRAGLab is a production-inspired Retrieval-Augmented Generation (RAG) platfo
 ### Scalable Ingestion
 
 * Streaming PDF ingestion.
-* Hierarchical Parent-Child chunking.
+* Six chunking strategies (recursive, fixed tokens, sentence, paragraph, semantic, page), sized in embedding-model tokens.
 * Metadata-aware storage.
 * Optimized memory usage for large corpora.
 
@@ -113,6 +113,14 @@ You can inspect it in the **Trace** tab, reload it later, or export it as JSON.
 * 👍/👎 feedback on answers, with an optional note.
 * A chunk browser for every document.
 * A model chip on every answer.
+
+### Chunking lab (upload → Advanced options)
+
+* Choose a **chunking strategy**: recursive, fixed tokens, sentence, paragraph, semantic (splits where the topic shifts) or page, with chunk size, overlap, minimum chunk size and a semantic breakpoint percentile.
+* **Preview before indexing:** chunk count, token-length stats (mean, median, p95, min/max) and a histogram against the 512-token embedding limit, share of chunks over the limit, tiny chunks, clean sentence starts/ends, coverage, duplication from overlap, context tokens per answer, index size and chunking time.
+* **Semantic quality metrics** (optional): neighbour similarity, cohesion, and an embedding-time estimate.
+* **Compare all six strategies** on the same documents in one table, and pick one with a click.
+* Every document records how it was chunked; the Library and chunk browser show it.
 
 ---
 
@@ -297,8 +305,8 @@ Upload PDFs, create a collection, and start experimenting.
 
 ### Phase 1 — Retrieval Playground
 
-* Configurable chunk sizes and overlap.
-* Multiple chunking strategies.
+* ~~Configurable chunk sizes and overlap.~~ Done (Chunking lab).
+* ~~Multiple chunking strategies.~~ Done (Chunking lab).
 * Cache controls and benchmarking.
 
 ### Phase 2 — Model Agnostic RAG

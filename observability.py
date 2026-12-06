@@ -197,6 +197,8 @@ def document_chunks(
             "chunk_id": payload.get("chunk_id"),
             "page": page + 1 if isinstance(page, int) else page,
             "chars": len(payload.get("text") or ""),
+            "tokens": payload.get("tokens"),
+            "strategy": payload.get("chunk_strategy"),
             "text": payload.get("text") or "",
         })
     return {"chunks": chunks, "next_offset": str(next_offset) if next_offset is not None else None}
