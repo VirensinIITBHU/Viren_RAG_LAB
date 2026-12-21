@@ -47,6 +47,72 @@ def fake_retrievers(monkeypatch):
     return calls
 
 
+def test_rerank_pool_keeps_single_retriever_hits():
+    def item(k):
+        return {"key": k}
+    bm25 = [item(k) for k in ["a", "b", "c", "t"]]          # "t" only BM25 finds
+    dense = [item(k) for k in ["a", "d", "b", "e"]]
+    fused = pipeline.rrf_fuse([{**i, "chunk_id": i["key"], "payload": {}, "score": 0, "score_type": "x"} for i in bm25],
+                              [{**i, "chunk_id": i["key"], "payload": {}, "score": 0, "score_type": "x"} for i in dense], 60)
+    pool = pipeline.rerank_pool(fused, bm25, dense, size=2)
+    keys = [p["key"] for p in pool]
+    assert keys[:2] == [f["key"] for f in fused[:2]]
+    assert len(keys) == len(set(keys)) <= 4
+    big = [p["key"] for p in pipeline.rerank_pool(fused, bm25, dense, size=4)]
+    assert "t" in big and len(big) == len(set(big))
+
+
+SUMMARY_ROW = ("SUMMARY RESULTS OF OPERATIONS (In millions) 2023 2022 Percentage Change "
+               "Revenue $ 211,915 $ 198,270 7% Operating income 88,523 83,383 6% Net income 72,361 72,738 (1)%")
+
+
+def test_row_phrases():
+    assert pipeline.row_phrases("What was Microsoft's net income for fiscal year 2023?")[-1] == ("net", "income")
+    assert ("net", "income") in pipeline.row_phrases("What was Microsoft\u2019s net income?")
+    assert pipeline.row_phrases("How many cars did Tesla deliver in 2023?") == [("tesla", "deliver")]
+    assert pipeline.row_phrases("What about Azure?") == [("azure",)]
+
+
+def test_table_row_hits_needs_label_and_figure():
+    items = [
+        {"key": "prose", "payload": {"text": "an increase in operating income of $3.7 billion and net income of $3.0 billion"}},
+        {"key": "years", "payload": {"text": "Net income for fiscal year 2023 grew"}},
+        {"key": "row", "payload": {"text": SUMMARY_ROW}},
+    ]
+    hits = pipeline.table_row_hits("What was Microsoft's net income for fiscal year 2023?", items)
+    assert [h["key"] for h in hits] == ["row"]
+    assert pipeline.table_row_hits("How many cars did Tesla deliver?", items) == []
+
+
+def test_second_look_keeps_matching_table_row(monkeypatch):
+    docs = {f"p{i}": {"chunk_id": f"p{i}", "text": f"net income prose {i}"} for i in range(6)}
+    docs["row"] = {"chunk_id": "row", "text": SUMMARY_ROW}
+    bm25_order = ["p0", "p1", "p2", "row", "p3"]
+    dense_order = ["p0", "p4", "p5", "p1"]
+
+    monkeypatch.setattr(pipeline, "bm25_retrieve", lambda query, collection_name, k: {
+        "results": [{"score": 10 - i, "payload": docs[c]} for i, c in enumerate(bm25_order[:k])], "metrics": {}})
+    monkeypatch.setattr(pipeline, "retrieve", lambda query, collection_name, k: {
+        "results": [SimpleNamespace(payload=docs[c], score=0.9 - i / 10) for i, c in enumerate(dense_order[:k])], "metrics": {}})
+
+    def rerank(query, candidates):  # the table row always scores last
+        ranked = [(cid, payload, 0.01 if cid == "row" else 1 - i / 100) for i, (cid, payload) in enumerate(candidates)]
+        ranked.sort(key=lambda x: x[2], reverse=True)
+        return {"results": ranked, "metrics": {"rerank_ms": 1.0, "candidate_count": len(candidates), "device": "cpu", "model": "fake"}}
+    monkeypatch.setattr(pipeline, "rerank", rerank)
+
+    q = "What was Microsoft's net income for fiscal year 2023?"
+    normal = PipelineConfig(final_k=3)
+    out = pipeline.run_retrieval(q, "col", normal)
+    assert "row" not in [r[0] for r in out["results"]]
+
+    wide = PipelineConfig(final_k=3, rerank={"candidates": 10, "widen_pool": True})
+    out = pipeline.run_retrieval(q, "col", wide)
+    ids = [r[0] for r in out["results"]]
+    assert len(ids) == 3 and ids[-1] == "row"
+    assert out["metrics"]["row_matches"] == 1
+
+
 @pytest.mark.parametrize("bm25,dense,fusion,rerank", list(itertools.product([True, False], repeat=4)))
 def test_every_toggle_combination(fake_retrievers, bm25, dense, fusion, rerank):
     spec = {"bm25": {"enabled": bm25, "k": 5}, "dense": {"enabled": dense, "k": 4},
