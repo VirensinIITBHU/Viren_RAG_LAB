@@ -13,6 +13,7 @@ Modular retrieval pipeline. Every stage can be switched on or off:
 """
 
 import hashlib
+import re
 import time
 from itertools import zip_longest
 
@@ -147,6 +148,70 @@ def rerank_pool(combined: list, bm25_items: list, dense_items: list, size: int) 
     return pool
 
 
+# Words that never start or carry a table-row label on their own.
+_ROW_STOP = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "did", "do", "does", "for",
+    "from", "had", "has", "have", "how", "in", "is", "it", "its", "much", "many",
+    "of", "on", "or", "s", "the", "their", "there", "to", "was", "were", "what",
+    "when", "which", "who", "why", "with", "fiscal", "year", "years", "fy",
+    "quarter", "annual", "report", "reported", "company", "companys",
+    "grow", "grew", "change", "changed", "increase", "increased", "decrease",
+    "decreased", "about", "also", "give", "me", "please", "show", "tell",
+    "that", "this", "these", "those",
+}
+_ROW_NUMBER = r"[\s:]*\(?\$?\s*\(?(?:\d{1,3}(?:,\d{3})+|\d+\.\d+)"
+
+
+def row_phrases(query: str) -> list:
+    """
+    Label phrases a table row could start with: runs of two or three
+    consecutive content words from the question ("net income"), longest first.
+    Single words are used only when the question has no such run.
+    """
+    words = re.findall(r"[a-z0-9]+", (query or "").lower().replace("\u2019", "'").replace("'s", ""))
+    runs, run = [], []
+    for w in words + [""]:
+        if w and w not in _ROW_STOP and not w.isdigit():
+            run.append(w)
+        else:
+            if run:
+                runs.append(run)
+            run = []
+    phrases = []
+    for n in (3, 2):
+        for r in runs:
+            for i in range(len(r) - n + 1):
+                phrases.append(tuple(r[i:i + n]))
+    if not phrases:
+        phrases = [(w,) for r in runs for w in r if len(w) > 3]
+    return list(dict.fromkeys(phrases))
+
+
+def table_row_hits(query: str, items: list, limit: int = 3) -> list:
+    """
+    Passages holding a table row whose label matches the question, followed by
+    a figure: "Net income 72,361" for "What was the net income ...?".
+
+    The cross-encoder reads prose well but scores a block of figures low even
+    when its row label is the exact phrase asked about, so the second look
+    keeps up to `limit` of these. Items keep their earlier order (best
+    retrieval rank first) within each phrase length.
+    """
+    phrases = row_phrases(query)
+    if not phrases:
+        return []
+    patterns = [(len(p), re.compile(r"\b" + r"\s+".join(map(re.escape, p)) + r"\b" + _ROW_NUMBER, re.I))
+                for p in phrases]
+    scored = []
+    for order, it in enumerate(items):
+        text = (it.get("payload") or {}).get("text", "")
+        best = max((n for n, pat in patterns if pat.search(text)), default=0)
+        if best:
+            scored.append((-best, order, it))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    return [it for _, _, it in scored[:limit]]
+
+
 def interleave(bm25_items: list, dense_items: list) -> list:
     """b1, d1, b2, d2 ... de-duplicated, keeping each item's own score."""
     seen, out = set(), []
@@ -251,6 +316,18 @@ def run_retrieval(query: str, collection_name: str, cfg: PipelineConfig, trace: 
             trace.add_stage("rerank", [], None, enabled=False)
 
     final = ranked[: cfg.final_k]
+    if cfg.rerank.enabled and cfg.rerank.widen_pool and combined:
+        # Second look only: keep table rows that answer the question by label.
+        in_final = {it["key"] for it in final}
+        scores = {it["key"]: it for it in ranked}
+        rows = [scores.get(it["key"], it) for it in table_row_hits(query, combined)
+                if it["key"] not in in_final]
+        rows = rows[: cfg.final_k]
+        if rows:
+            final = ranked[: cfg.final_k - len(rows)] + [
+                {**it, "extra": {**it.get("extra", {}), "row_match": True}} for it in rows
+            ]
+            metrics["row_matches"] = len(rows)
     metrics["total_ms"] = _ms(total_start)
     if trace:
         trace.set_final(_to_trace(final))
