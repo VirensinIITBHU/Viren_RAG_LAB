@@ -15,6 +15,7 @@ Features
 ✓ FastAPI Ready
 """
 
+import re
 import time
 
 from dotenv import load_dotenv
@@ -32,9 +33,24 @@ load_dotenv()
 # HISTORY HELPERS
 # ==================================================
 
+HISTORY_TURNS = 4          # messages of history shown to the answer model
+HISTORY_MSG_CHARS = 400    # each message is cut to this length
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def format_history(
     chat_history,
 ):
+    """
+    A short view of the recent conversation for the answer prompt. Long
+    histories (several full answers about another document) made the model
+    answer "I could not find this" even when the right source was ranked
+    first, so only the last few messages go in, each clipped.
+    """
 
     if not chat_history:
 
@@ -45,24 +61,23 @@ def format_history(
     return "\n".join(
 
         f"{msg['role']}: "
-        f"{msg['content']}"
+        f"{_clip(msg['content'], HISTORY_MSG_CHARS)}"
 
-        for msg in chat_history[-8:]
+        for msg in chat_history[-HISTORY_TURNS:]
     )
 
 
 def format_user_history(
     chat_history,
 ):
+    """The user's recent questions plus the last answer, for the rewriter."""
 
-    return "\n".join(
-
-        msg["content"]
-
-        for msg in chat_history
-
-        if msg["role"] == "user"
-    )
+    users = [m["content"] for m in chat_history if m["role"] == "user"][-4:]
+    lines = [f"user: {_clip(q, 300)}" for q in users]
+    last_answer = next((m["content"] for m in reversed(chat_history) if m["role"] == "assistant"), "")
+    if last_answer:
+        lines.append(f"assistant: {_clip(last_answer, 300)}")
+    return "\n".join(lines)
 
 
 # ==================================================
@@ -81,9 +96,31 @@ AMBIGUOUS_WORDS = {
     "these",
 }
 
+# Openers that lean on the previous turn: "and what about gaming?",
+# "how about Apple?", "also the margins", "same for 2022".
+FOLLOWUP_OPENERS = re.compile(
+    r"^(and|also|but|so|then|plus|or)\b|\b(what|how) about\b|\bsame (for|with)\b|\bwhat else\b|\bcompared? (to|with) (that|those|it)\b"
+)
+
+
+def looks_like_followup(query: str) -> bool:
+    """True when a query probably needs the conversation to make sense."""
+    q = query.lower().strip()
+    tokens = re.findall(r"[a-z0-9']+", q)  # "it?" -> "it"
+    if any(t in AMBIGUOUS_WORDS for t in tokens):
+        return True
+    if FOLLOWUP_OPENERS.search(q):
+        return True
+    return len(tokens) <= 3  # "and gaming?", "why?", "the margins"
+
+
 REWRITE_PROMPT = """
 Rewrite the user's latest query
-into a standalone question.
+into a standalone question that can
+be understood without the conversation.
+Keep names, companies, products and
+years from the conversation that the
+latest query depends on.
 
 Conversation History:
 {history}
@@ -100,6 +137,7 @@ def rewrite_query(
     chat_history: list,
     llm: LLMConfig | None = None,
     trace: Trace | None = None,
+    force: bool = False,
 ):
     """Turns a follow-up ("what about it?") into a standalone question."""
 
@@ -111,7 +149,9 @@ def rewrite_query(
     if not chat_history:
         return done(query, skipped="no history")
 
-    if not any(word in query.lower().split() for word in AMBIGUOUS_WORDS):
+    # The router may already have called it a follow-up; otherwise check
+    # the wording. (The old check split on spaces, so "it?" never matched.)
+    if not force and not looks_like_followup(query):
         return done(query, skipped="not a follow-up")
 
     prompt = REWRITE_PROMPT.format(
@@ -124,7 +164,7 @@ def rewrite_query(
         result = complete(cfg, [{"role": "user", "content": prompt}], temperature=0)
         if trace is not None:
             trace.add_llm_call("rewrite", cfg.public(), result.usage, result.ms)
-        rewritten = (result.text or "").strip() or query
+        rewritten = (result.text or "").strip().strip('"').strip() or query
         return done(rewritten, ms=result.ms)
     except (LLMError, Exception):  # noqa: BLE001 - rewriting is best effort
         return done(query, skipped="rewrite failed")
@@ -222,6 +262,13 @@ Rules:
 
 4. Do not use outside knowledge.
 
+5. The conversation is only there to
+   show what the question refers to.
+   Answer the question from the sources,
+   even if the earlier conversation was
+   about a different document, company
+   or topic.
+
 Conversation:
 {history}
 
@@ -318,7 +365,9 @@ def generate_answer_stream(
         yield {"type": "stage", "stage": "retrieving"}
 
         if pipeline.rewrite:
-            standalone_query = rewrite_query(query, chat_history, llm=llm, trace=trace)
+            standalone_query = rewrite_query(
+                query, chat_history, llm=llm, trace=trace, force=route == "FOLLOWUP",
+            )
         else:
             standalone_query = query
             trace.set_rewrite(query, query, skipped="disabled")
@@ -326,7 +375,10 @@ def generate_answer_stream(
         retrieval_response = run_retrieval(standalone_query, collection_name, pipeline, trace)
         retrieval_metrics = retrieval_response["metrics"]
 
-        prompt, sources = build_rag_prompt(query, history, retrieval_response["results"])
+        # Ask the answer model the standalone question when the rewriter made
+        # one, so "and what about gaming?" arrives as a full question.
+        question = query if standalone_query == query else f"{standalone_query}\n(The user asked: {query})"
+        prompt, sources = build_rag_prompt(question, history, retrieval_response["results"])
         temperature = 0
 
     trace.set_prompt(prompt)

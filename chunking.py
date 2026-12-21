@@ -132,6 +132,47 @@ def build_source_doc(paper_name: str, pages: list[tuple[int, str]]) -> SourceDoc
     return SourceDoc(paper_name, text, starts, numbers)
 
 
+# A line that holds only numbers, currency, percentages or brackets, such as
+# "72,361", "$ 211,915" or "(1)%". PDF tables come out of PyMuPDF one cell per
+# line, so a row label and its numbers land on separate lines and a chunk can
+# hold the numbers without the label.
+_VALUE_LINE = re.compile(r"^[\s$€£¥₹()%\d.,\-–—]+$")
+
+
+def clean_page_text(text: str) -> str:
+    """
+    Drops whitespace-only lines (layout padding that splits tables apart) and
+    joins value-only lines onto the line before, so a table row such as
+    "Net income / 72,361 / 72,738 / (1)%" becomes "Net income 72,361 72,738 (1)%".
+    """
+    out: list[str] = []
+    for raw in (text or "").splitlines():
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        if out and _VALUE_LINE.match(line):
+            out[-1] = f"{out[-1]} {line}"
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def readable_name(paper_name: str | None) -> str:
+    """ "MICROSOFT_2023_10K" -> "MICROSOFT 2023 10K" """
+    return " ".join(re.sub(r"[_\-]+", " ", paper_name or "").split())
+
+
+def index_text(paper_name: str | None, text: str) -> str:
+    """
+    The text that search sees for a chunk: the document's name on top of the
+    chunk. Chunks are small, so most never mention which document they come
+    from ("Net income 72,361" says nothing about Microsoft). The stored text
+    and what the user sees stay unchanged.
+    """
+    name = readable_name(paper_name)
+    return f"Document: {name}\n{text}" if name else text
+
+
 def load_pdf(path) -> SourceDoc:
     from pathlib import Path
 
@@ -139,7 +180,7 @@ def load_pdf(path) -> SourceDoc:
 
     path = Path(path)
     with pymupdf.open(str(path)) as doc:
-        pages = [(i, page.get_text()) for i, page in enumerate(doc)]
+        pages = [(i, clean_page_text(page.get_text())) for i, page in enumerate(doc)]
     return build_source_doc(path.stem, pages)
 
 

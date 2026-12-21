@@ -42,6 +42,7 @@ from qdrant_client.models import (
     PointStruct,
 )
 
+from chunking import index_text
 from ingest import (
     chunk_batches,
 )
@@ -228,9 +229,14 @@ def embed_collection(
         chunk_stats,
     ):
 
+        # Embed the chunk with its document's name on top (see
+        # chunking.index_text); the payload keeps the plain chunk text.
         texts = [
 
-            doc.page_content
+            index_text(
+                doc.metadata.get("paper_name"),
+                doc.page_content,
+            )
 
             for doc in batch
         ]

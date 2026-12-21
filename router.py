@@ -67,6 +67,10 @@ FOLLOWUP_WORDS = {
     "these",
 }
 
+FOLLOWUP_OPENERS = re.compile(
+    r"^(and|also|but|so|then|plus|or)\b|\b(what|how) about\b|\bsame (for|with)\b|\bwhat else\b"
+)
+
 RETRIEVAL_TERMS = {
 
     # AI / RAG
@@ -187,6 +191,16 @@ def rule_route(
     # ------------------------------------------
     # FOLLOW-UP
     # ------------------------------------------
+
+    # "and what about gaming?", "how about Apple", "same for 2022"
+    if FOLLOWUP_OPENERS.search(query_lower):
+
+        return build_response(
+            route="FOLLOWUP",
+            source="RULE",
+            confidence=0.80,
+            start_time=start_time,
+        )
 
     if len(tokens) <= 6:
 
