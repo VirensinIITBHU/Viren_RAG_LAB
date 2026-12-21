@@ -14,6 +14,7 @@ Modular retrieval pipeline. Every stage can be switched on or off:
 
 import hashlib
 import time
+from itertools import zip_longest
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -114,6 +115,33 @@ def rrf_fuse(bm25_items: list, dense_items: list, rrf_k: int) -> list:
     return sorted(fused.values(), key=lambda x: x["score"], reverse=True)
 
 
+def rerank_pool(combined: list, bm25_items: list, dense_items: list, size: int) -> list:
+    """
+    The candidates sent to the cross-encoder: the top `size` fused results,
+    then each retriever's own top `size` hits that fusion pushed out, taken in
+    turn, up to 2 x size in all.
+
+    RRF rewards passages that both retrievers find. A passage only one of them
+    finds sinks: a financial table row ("Net income $ 72,361") that BM25 ranks
+    17th but the embedding model misses scored below 20 fused results and never
+    reached the reranker, so "What was Microsoft's net income?" came back
+    "not found". The reranker reads the question and the passage together, so
+    it is the right judge for these.
+    """
+    pool = list(combined[:size])
+    seen = {it["key"] for it in pool}
+    by_key = {it["key"]: it for it in combined}
+    limit = size * 2
+    for pair in zip_longest(bm25_items[:size], dense_items[:size]):
+        for it in pair:
+            if len(pool) >= limit:
+                return pool
+            if it is not None and it["key"] not in seen and it["key"] in by_key:
+                pool.append(by_key[it["key"]])
+                seen.add(it["key"])
+    return pool
+
+
 def interleave(bm25_items: list, dense_items: list) -> list:
     """b1, d1, b2, d2 ... de-duplicated, keeping each item's own score."""
     seen, out = set(), []
@@ -195,8 +223,8 @@ def run_retrieval(query: str, collection_name: str, cfg: PipelineConfig, trace: 
 
     # ---------------- Rerank ----------------
     if cfg.rerank.enabled and combined:
-        pool = combined[: cfg.rerank.candidates]
-        prev_rank = {it["key"]: i for i, it in enumerate(pool, start=1)}
+        pool = rerank_pool(combined, bm25_items, dense_items, cfg.rerank.candidates)
+        prev_rank = {it["key"]: i for i, it in enumerate(combined, start=1)}
         by_key = {it["key"]: it for it in pool}
         response = rerank(query=query, candidates=[(it["key"], it["payload"]) for it in pool])
         reranked = []
