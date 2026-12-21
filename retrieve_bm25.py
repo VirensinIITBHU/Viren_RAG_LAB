@@ -28,6 +28,8 @@ import time
 
 from rank_bm25 import BM25Okapi
 
+from chunking import index_text
+
 from retrieve import (
     get_qdrant_client,
 )
@@ -150,8 +152,15 @@ def get_bm25_index(
         if not text:
             continue
 
+        # Index the document's name with the chunk, so "Microsoft" in a
+        # question can match chunks that never say "Microsoft" themselves.
         corpus.append(
-            tokenize(text)
+            tokenize(
+                index_text(
+                    payload.get("paper_name"),
+                    text,
+                )
+            )
         )
 
         payloads.append(
