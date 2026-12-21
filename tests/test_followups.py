@@ -105,3 +105,80 @@ def test_table_values_join_their_row_label():
 def test_index_text_puts_document_name_on_chunk():
     assert C.index_text("MICROSOFT_2023_10K", "Net income 72,361") == "Document: MICROSOFT 2023 10K\nNet income 72,361"
     assert C.index_text(None, "plain") == "plain"
+
+
+# --------------------------------------------------
+# Second look on "could not find"
+# --------------------------------------------------
+
+
+def test_refusal_detection():
+    assert G.is_refusal("I could not find this information in the uploaded documents.")
+    assert G.is_refusal('  "I could not find this information\nin the uploaded documents."')
+    assert not G.is_refusal("I could not find the 2022 figure, but 2023 was $72,361 million [SOURCE_1].")
+    assert G.may_become_refusal("I could not")
+    assert not G.may_become_refusal("Microsoft's net income")
+
+
+def test_second_look_config_widens_search():
+    from pipeline import PipelineConfig
+    wide = G.second_look_config(PipelineConfig())
+    assert wide.bm25.k == 50 and wide.dense.k == 50
+    assert wide.rerank.candidates == 40 and wide.rerank.widen_pool
+    assert wide.final_k == 15
+
+
+def _run_stream(monkeypatch, answers):
+    """Runs generate_answer_stream with fake retrieval and a fake model."""
+    from pipeline import PipelineConfig
+
+    calls = {"retrieval": []}
+
+    def fake_retrieval(query, collection, cfg, trace=None):
+        calls["retrieval"].append(cfg)
+        payload = {"paper_name": "doc", "page": 0, "text": f"passage for k={cfg.final_k}"}
+        return {"results": [("c1", payload, 0.9, "rerank")], "metrics": {"total_ms": 1.0}}
+
+    replies = iter(answers)
+
+    def fake_stream(cfg, messages, temperature):
+        text = next(replies)
+        for i in range(0, len(text), 7):
+            yield "delta", text[i:i + 7]
+        yield "usage", None
+        yield "timing", {"ms": 1.0}
+
+    monkeypatch.setattr(G, "run_retrieval", fake_retrieval)
+    monkeypatch.setattr(G, "llm_stream", fake_stream)
+    monkeypatch.setattr(G, "decide_route", lambda **kw: {"route": "RETRIEVE", "source": "TEST", "confidence": 1.0, "latency_ms": 0})
+    events = list(G.generate_answer_stream("What was net income?", "col", [], llm=_FakeLLM(), pipeline=PipelineConfig()))
+    shown = "".join(e["text"] for e in events if e["type"] == "delta")
+    done = next(e for e in events if e["type"] == "done")
+    return calls, events, shown, done
+
+
+class _FakeLLM:
+    def public(self):
+        return {"provider": "test", "model": "test"}
+
+
+def test_second_look_replaces_not_found(monkeypatch):
+    calls, events, shown, done = _run_stream(
+        monkeypatch, [G.REFUSAL, "Net income was $72,361 million [SOURCE_1]."])
+    assert len(calls["retrieval"]) == 2 and calls["retrieval"][1].final_k == 15
+    assert shown == "Net income was $72,361 million [SOURCE_1]."   # the refusal was never shown
+    assert done["answer"] == shown
+    assert sum(e["type"] == "meta" for e in events) == 2
+    assert "second_look" in done["trace"].data
+
+
+def test_normal_answer_streams_once(monkeypatch):
+    calls, events, shown, done = _run_stream(monkeypatch, ["It was $72,361 million [SOURCE_1]."])
+    assert len(calls["retrieval"]) == 1
+    assert shown == done["answer"] == "It was $72,361 million [SOURCE_1]."
+
+
+def test_second_refusal_is_shown(monkeypatch):
+    calls, events, shown, done = _run_stream(monkeypatch, [G.REFUSAL, G.REFUSAL])
+    assert len(calls["retrieval"]) == 2
+    assert shown == G.REFUSAL

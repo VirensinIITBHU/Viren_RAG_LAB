@@ -282,6 +282,44 @@ Answer:
 """
 
 
+REFUSAL = "I could not find this information in the uploaded documents."
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z ]", "", " ".join((text or "").lower().split())).strip()
+
+
+_REFUSAL_LETTERS = _letters(REFUSAL)
+
+
+def is_refusal(text: str) -> bool:
+    """True when the whole answer is the 'could not find' sentence."""
+    return _letters(text) == _REFUSAL_LETTERS
+
+
+def may_become_refusal(text: str) -> bool:
+    """True while the streamed text so far could still turn into the refusal."""
+    return _REFUSAL_LETTERS.startswith(_letters(text))
+
+
+def second_look_config(cfg: PipelineConfig) -> PipelineConfig:
+    """
+    A wider search for the second look: more candidates from each retriever,
+    each retriever's own top hits sent to the reranker, and three times as many
+    passages to the model. Chunks are small (about 128 tokens), so 15 passages
+    are still a short prompt.
+    """
+    return cfg.model_copy(update={
+        "bm25": cfg.bm25.model_copy(update={"k": min(100, max(cfg.bm25.k * 2, 50))}),
+        "dense": cfg.dense.model_copy(update={"k": min(100, max(cfg.dense.k * 2, 50))}),
+        "rerank": cfg.rerank.model_copy(update={
+            "candidates": min(100, max(cfg.rerank.candidates * 2, 40)),
+            "widen_pool": True,
+        }),
+        "final_k": min(20, max(cfg.final_k * 3, 15)),
+    })
+
+
 def build_rag_prompt(
     query: str,
     history: str,
@@ -396,13 +434,22 @@ def generate_answer_stream(
     # ---------------- Generation ----------------
     yield {"type": "stage", "stage": "generating"}
 
-    parts = []
+    # While the answer could still turn out to be only the "could not find"
+    # sentence, hold its text back; any other answer streams as before.
+    look_again = route != "CHAT" and pipeline.second_look and pipeline.rerank.enabled
+    parts, held = [], []
     usage = None
     timing = {}
 
     for kind, value in llm_stream(llm, [{"role": "user", "content": prompt}], temperature):
         if kind == "delta":
             parts.append(value)
+            if look_again and held is not None and may_become_refusal("".join(parts)):
+                held.append(value)
+                continue
+            if held:
+                yield {"type": "delta", "text": "".join(held)}
+            held = None
             yield {"type": "delta", "text": value}
         elif kind == "usage":
             usage = value
@@ -410,6 +457,46 @@ def generate_answer_stream(
             timing = value
 
     trace.add_llm_call("generate", llm.public(), usage, timing.get("ms"), timing.get("ttft_ms"))
+
+    # ---------------- Second look ----------------
+    # The first passages did not hold the answer. Search wider and ask again
+    # with three times as many passages before telling the user "not found".
+    if look_again and held is not None and is_refusal("".join(parts)):
+        yield {"type": "stage", "stage": "retrieving"}
+        wide = second_look_config(pipeline)
+        trace.data["second_look"] = {
+            "reason": "first answer was 'not found'",
+            "first_answer": "".join(parts),
+            "first_sources": [s_["chunk_id"] for s_ in sources],
+            "pipeline": wide.model_dump(),
+        }
+        trace.data["stages"] = []  # the trace shows the search the answer used
+        retrieval_response = run_retrieval(standalone_query, collection_name, wide, trace)
+        retrieval_metrics = retrieval_response["metrics"]
+        prompt, sources = build_rag_prompt(question, history, retrieval_response["results"])
+        trace.set_prompt(prompt)
+        yield {
+            "type": "meta",
+            "route": route,
+            "sources": sources,
+            "retrieval_metrics": retrieval_metrics,
+            "routing_metrics": route_result,
+            "llm": llm.public(),
+            "pipeline": pipeline.describe() + " → second look",
+        }
+        yield {"type": "stage", "stage": "generating"}
+        parts, usage, timing = [], None, {}
+        for kind, value in llm_stream(llm, [{"role": "user", "content": prompt}], temperature):
+            if kind == "delta":
+                parts.append(value)
+                yield {"type": "delta", "text": value}
+            elif kind == "usage":
+                usage = value
+            elif kind == "timing":
+                timing = value
+        trace.add_llm_call("generate_second_look", llm.public(), usage, timing.get("ms"), timing.get("ttft_ms"))
+    elif held:
+        yield {"type": "delta", "text": "".join(held)}
 
     if route != "CHAT":
         retrieval_metrics["llm_ms"] = timing.get("ms")

@@ -47,6 +47,21 @@ def fake_retrievers(monkeypatch):
     return calls
 
 
+def test_rerank_pool_keeps_single_retriever_hits():
+    def item(k):
+        return {"key": k}
+    bm25 = [item(k) for k in ["a", "b", "c", "t"]]          # "t" only BM25 finds
+    dense = [item(k) for k in ["a", "d", "b", "e"]]
+    fused = pipeline.rrf_fuse([{**i, "chunk_id": i["key"], "payload": {}, "score": 0, "score_type": "x"} for i in bm25],
+                              [{**i, "chunk_id": i["key"], "payload": {}, "score": 0, "score_type": "x"} for i in dense], 60)
+    pool = pipeline.rerank_pool(fused, bm25, dense, size=2)
+    keys = [p["key"] for p in pool]
+    assert keys[:2] == [f["key"] for f in fused[:2]]
+    assert len(keys) == len(set(keys)) <= 4
+    big = [p["key"] for p in pipeline.rerank_pool(fused, bm25, dense, size=4)]
+    assert "t" in big and len(big) == len(set(big))
+
+
 @pytest.mark.parametrize("bm25,dense,fusion,rerank", list(itertools.product([True, False], repeat=4)))
 def test_every_toggle_combination(fake_retrievers, bm25, dense, fusion, rerank):
     spec = {"bm25": {"enabled": bm25, "k": 5}, "dense": {"enabled": dense, "k": 4},
