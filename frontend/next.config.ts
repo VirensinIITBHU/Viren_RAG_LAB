@@ -25,7 +25,7 @@ const config: NextConfig = {
     ];
   },
   async redirects() {
-    // Links in emails sent before the Next.js version. Browsers keep the #hash.
+    // Email links use /login.html, the address allowed in Supabase. Browsers keep the #hash.
     return [
       { source: "/login.html", destination: "/login", permanent: false },
       { source: "/index.html", destination: "/", permanent: false },

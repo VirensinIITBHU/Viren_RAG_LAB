@@ -41,7 +41,7 @@ Open http://localhost:3000. Without `GROQ_API_KEY` in `.env`, choose a model and
 ### On a server
 
 1. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, leave `AUTH_DISABLED` out, and set `APP_URL` to the public address.
-2. In Supabase, under Authentication > URL Configuration, allow `https://<your site>/login` as a redirect URL.
+2. In Supabase, under Authentication > URL Configuration, allow `https://<your site>/login.html` as a redirect URL.
 3. Put a TLS proxy (Caddy, nginx, Traefik) in front of the `web` port. Turn response buffering off, or answers arrive all at once, and allow request bodies of 1 GB.
 4. Back up the `db-data` and `qdrant-data` volumes together.
 

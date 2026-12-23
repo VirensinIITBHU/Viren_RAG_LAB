@@ -16,7 +16,8 @@ const COPY: Record<Exclude<Mode, "sent">, { title: string; text?: string; submit
   reset: { title: "Choose a password", text: "You’ll use it to log in from any device.", submit: "Save password" },
 };
 
-const callback = (mode?: string) => `${window.location.origin}/login${mode ? `?mode=${mode}` : ""}`;
+// The address on Supabase's redirect allow-list; next.config.ts sends it on to /login.
+const callback = (mode?: string) => `${window.location.origin}/login.html${mode ? `?mode=${mode}` : ""}`;
 const enter = () => window.location.replace(safeNext(new URLSearchParams(window.location.search).get("next")));
 
 /** Works out what to show from the session and the link that was followed. */
