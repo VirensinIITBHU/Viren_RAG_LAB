@@ -24,7 +24,10 @@ Features
 """
 
 import re
+import logging
+import os
 import time
+from collections import OrderedDict
 
 from rank_bm25 import BM25Okapi
 
@@ -34,11 +37,15 @@ from retrieve import (
     get_qdrant_client,
 )
 
+log = logging.getLogger("bm25")
+
 # ==================================================
 # CACHE
 # ==================================================
 
-_bm25_cache = {}
+# Least recently used first; bounded so many collections can't fill memory.
+_bm25_cache = OrderedDict()
+_MAX_CACHED = int(os.getenv("BM25_CACHE_COLLECTIONS", "64"))
 
 
 # ==================================================
@@ -114,16 +121,16 @@ def get_bm25_index(
 
     global _bm25_cache
 
-    if (
-        collection_name
-        in _bm25_cache
-    ):
+    # get() rather than "in" + lookup: another thread may invalidate in between.
+    cached = _bm25_cache.get(collection_name)
+    if cached is not None:
+        try:
+            _bm25_cache.move_to_end(collection_name)
+        except KeyError:
+            pass
+        return cached, True
 
-        return _bm25_cache[
-            collection_name
-        ], True
-
-    print(
+    log.info(
         f"Building BM25 index "
         f"for {collection_name}"
     )
@@ -167,9 +174,8 @@ def get_bm25_index(
             payload
         )
 
-    bm25 = BM25Okapi(
-        corpus
-    )
+    # BM25Okapi divides by the corpus size.
+    bm25 = BM25Okapi(corpus) if corpus else None
 
     index_data = {
 
@@ -183,6 +189,8 @@ def get_bm25_index(
     _bm25_cache[
         collection_name
     ] = index_data
+    while len(_bm25_cache) > _MAX_CACHED:
+        _bm25_cache.popitem(last=False)
 
     return index_data, False
 
@@ -223,6 +231,8 @@ def bm25_retrieve(
         bm25.get_scores(
             tokenized_query
         )
+        if bm25 is not None
+        else []
     )
 
     ranked_indices = sorted(
@@ -281,9 +291,9 @@ def clear_bm25_cache():
 
     global _bm25_cache
 
-    _bm25_cache = {}
+    _bm25_cache = OrderedDict()
 
-    print(
+    log.info(
         "BM25 cache cleared."
     )
 

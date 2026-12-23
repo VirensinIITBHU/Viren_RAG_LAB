@@ -26,6 +26,7 @@ Features
 """
 
 import os
+import logging
 import time
 import uuid
 from collections import Counter
@@ -37,6 +38,10 @@ from qdrant_client import (
 )
 
 from qdrant_client.models import (
+    FieldCondition,
+    Filter,
+    FilterSelector,
+    MatchAny,
     Distance,
     VectorParams,
     PointStruct,
@@ -53,6 +58,8 @@ from retrieve import (
 )
 
 load_dotenv()
+
+log = logging.getLogger("embed")
 
 # ==================================================
 # CONFIG
@@ -84,7 +91,7 @@ def get_qdrant_client():
             timeout=60
         )
 
-        print(
+        log.info(
             "Connected to Qdrant."
         )
 
@@ -178,9 +185,20 @@ def create_collection(
         ),
     )
 
-    print(
+    log.info(
         f"Created collection "
         f"{collection_name}"
+    )
+
+
+def delete_documents(collection_name: str, paper_names: list[str]):
+    """Removes every chunk of the given documents."""
+    get_qdrant_client().delete(
+        collection_name=collection_name,
+        points_selector=FilterSelector(filter=Filter(must=[
+            FieldCondition(key="paper_name", match=MatchAny(any=paper_names)),
+        ])),
+        wait=True,
     )
 
 

@@ -11,9 +11,10 @@ import json
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from qdrant_client.models import FieldCondition, Filter, MatchValue
+from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 from sqlalchemy.orm import Session
 
 from auth import CurrentUser, get_current_user
@@ -202,3 +203,70 @@ def document_chunks(
             "text": payload.get("text") or "",
         })
     return {"chunks": chunks, "next_offset": str(next_offset) if next_offset is not None else None}
+
+
+# ==================================================
+# EMBEDDING MAP
+# ==================================================
+
+def project_3d(vectors: np.ndarray) -> tuple[np.ndarray, float]:
+    """PCA to three axes, scaled to [-1, 1]. Returns (points, share of variance kept)."""
+    centered = vectors - vectors.mean(axis=0)
+    values, axes = np.linalg.eigh(centered.T @ centered)  # ascending
+    total = float(values.sum())
+    top = axes[:, ::-1][:, :3]
+    # An eigenvector's sign is arbitrary; fix it so the map doesn't flip between loads.
+    top = top * np.where(top[np.abs(top).argmax(axis=0), range(3)] < 0, -1, 1)
+    points = centered @ top
+    scale = float(np.abs(points).max()) or 1.0
+    kept = float(values[::-1][:3].sum()) / total if total > 0 else 1.0
+    return points / scale, kept
+
+
+@router.get("/collections/{collection_name}/map")
+def embedding_map(
+    collection_name: str,
+    limit: int = Query(1500, ge=10, le=3000),
+    include: list[str] = Query([], max_length=40),
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    The collection's chunk embeddings projected to 3D. Large collections are
+    sampled (point ids are random UUIDs, so the first `limit` are a fair
+    sample); chunks named in `include` are always part of it.
+    """
+    collection = get_collection(db, collection_name, user.id)
+    if not collection:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    client = get_qdrant_client()
+    empty = {"total": 0, "variance": None, "points": []}
+    if not client.collection_exists(collection.store_name):
+        return empty
+
+    fields = ["chunk_id", "paper_name", "page", "text"]
+    found, _ = client.scroll(collection.store_name, limit=limit, with_payload=fields, with_vectors=True)
+    if include:
+        wanted, _ = client.scroll(
+            collection.store_name, limit=len(include), with_payload=fields, with_vectors=True,
+            scroll_filter=Filter(must=[FieldCondition(key="chunk_id", match=MatchAny(any=include))]),
+        )
+        found = list({p.id: p for p in [*found, *wanted]}.values())
+    if not found:
+        return empty
+
+    points, kept = project_3d(np.asarray([p.vector for p in found], dtype=np.float64))
+    return {
+        "total": client.count(collection.store_name).count,
+        "variance": round(kept, 4),
+        "points": [
+            {
+                "chunk_id": p.payload.get("chunk_id"),
+                "document": p.payload.get("paper_name"),
+                "page": p.payload["page"] + 1 if isinstance(p.payload.get("page"), int) else None,
+                "text": (p.payload.get("text") or "")[:180],
+                "xyz": [round(float(v), 4) for v in xyz],
+            }
+            for p, xyz in zip(found, points)
+        ],
+    }

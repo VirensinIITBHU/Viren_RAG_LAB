@@ -20,6 +20,10 @@ from tracing import Trace
 DOCS = {f"c{i}": {"chunk_id": f"c{i}", "paper_name": "paper", "page": i, "text": f"chunk {i} text"} for i in range(1, 9)}
 
 
+def _qdrant_with_collection():
+    return SimpleNamespace(collection_exists=lambda name: True)
+
+
 @pytest.fixture
 def fake_retrievers(monkeypatch):
     calls = {"bm25": 0, "dense": 0, "rerank": 0}
@@ -41,6 +45,7 @@ def fake_retrievers(monkeypatch):
         ranked.sort(key=lambda x: x[2], reverse=True)
         return {"results": ranked, "metrics": {"rerank_ms": 1.0, "candidate_count": len(candidates), "device": "cpu", "model": "fake"}}
 
+    monkeypatch.setattr(pipeline, "get_qdrant_client", _qdrant_with_collection)
     monkeypatch.setattr(pipeline, "bm25_retrieve", bm25)
     monkeypatch.setattr(pipeline, "retrieve", dense)
     monkeypatch.setattr(pipeline, "rerank", rerank)
@@ -90,6 +95,7 @@ def test_second_look_keeps_matching_table_row(monkeypatch):
     bm25_order = ["p0", "p1", "p2", "row", "p3"]
     dense_order = ["p0", "p4", "p5", "p1"]
 
+    monkeypatch.setattr(pipeline, "get_qdrant_client", _qdrant_with_collection)
     monkeypatch.setattr(pipeline, "bm25_retrieve", lambda query, collection_name, k: {
         "results": [{"score": 10 - i, "payload": docs[c]} for i, c in enumerate(bm25_order[:k])], "metrics": {}})
     monkeypatch.setattr(pipeline, "retrieve", lambda query, collection_name, k: {

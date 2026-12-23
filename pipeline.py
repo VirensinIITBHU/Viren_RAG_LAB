@@ -20,7 +20,7 @@ from itertools import zip_longest
 from pydantic import BaseModel, Field, model_validator
 
 from reranker import rerank
-from retrieve import retrieve
+from retrieve import get_qdrant_client, retrieve
 from retrieve_bm25 import bm25_retrieve
 from tracing import Trace, candidate
 
@@ -242,6 +242,12 @@ def run_retrieval(query: str, collection_name: str, cfg: PipelineConfig, trace: 
         "final_k": cfg.final_k,
     }
     bm25_items, dense_items = [], []
+
+    # Qdrant creates the collection on the first upload; before that there is
+    # nothing to search.
+    if not get_qdrant_client().collection_exists(collection_name):
+        metrics["total_ms"] = _ms(total_start)
+        return {"results": [], "metrics": metrics}
 
     # ---------------- BM25 ----------------
     if cfg.bm25.enabled:

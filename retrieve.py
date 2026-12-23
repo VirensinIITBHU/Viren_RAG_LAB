@@ -13,6 +13,7 @@ Features
 ✓ Detailed Metrics
 """
 
+import logging
 import os
 import time
 from typing import Any, Dict
@@ -22,6 +23,8 @@ from qdrant_client import QdrantClient
 from FlagEmbedding import FlagAutoModel
 
 load_dotenv()
+
+log = logging.getLogger("retrieve")
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
@@ -43,7 +46,7 @@ def get_embedding_model():
 
     if _model is None:
 
-        print(
+        log.info(
             f"Loading embedding model: {EMBED_MODEL} on {MODEL_DEVICE}"
         )
 
@@ -56,7 +59,7 @@ def get_embedding_model():
             devices=MODEL_DEVICE,
         )
 
-        print(
+        log.info(
             "Embedding model loaded."
         )
 
@@ -79,7 +82,7 @@ def get_qdrant_client():
             timeout=30,
         )
 
-        print(
+        log.info(
             "Connected to Qdrant."
         )
 
@@ -177,14 +180,14 @@ def retrieve(
 
 def warmup():
 
-    print(
+    log.info(
         "Running retriever warmup..."
     )
 
     get_qdrant_client()
     get_embedding_model()
 
-    print(
+    log.info(
         "Warmup complete."
     )
 

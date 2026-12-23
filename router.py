@@ -30,6 +30,7 @@ Features
 ✓ Cheap (LLM only when needed)
 """
 
+import logging
 import re
 import time
 
@@ -340,7 +341,7 @@ User:
 
         # Never fail the whole request because routing failed:
         # default to retrieval, the safe choice for a RAG app.
-        print(f"LLM router failed, defaulting to RETRIEVE: {getattr(e, 'message', type(e).__name__)}")
+        logging.getLogger("router").warning("Router model failed, using RETRIEVE: %s", getattr(e, "message", type(e).__name__))
 
         return build_response(
             route="RETRIEVE",

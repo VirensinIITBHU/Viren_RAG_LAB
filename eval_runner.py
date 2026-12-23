@@ -11,9 +11,9 @@ Runs evaluation sets in a background thread.
 """
 
 import json
+import logging
 import threading
 import time
-import traceback
 from datetime import datetime
 
 from database import EvalItem, EvalResult, EvalRun, SessionLocal, record_usage
@@ -21,6 +21,8 @@ from evals import aggregate, citation_metrics, judge_answer, retrieval_metrics
 from generate import build_context, generate_answer
 from llm import LLMConfig, LLMError
 from pipeline import PipelineConfig
+
+log = logging.getLogger("eval")
 
 _active: dict[int, threading.Event] = {}
 _lock = threading.Lock()
@@ -154,7 +156,7 @@ def _run(run_id, user_id, store_name, llm, judge, pipeline, cancel):
             except LLMError as e:
                 answer, data = None, {"error": e.message, "metrics": {}}
             except Exception as e:  # noqa: BLE001 - one bad item shouldn't kill the run
-                traceback.print_exc()
+                log.exception("Evaluation item %s failed", item.id)
                 answer, data = None, {"error": f"{type(e).__name__}: {e}"[:500], "metrics": {}}
 
             db.add(EvalResult(run_id=run_id, item_id=item.id, answer=answer, data=json.dumps(data, default=str)))
@@ -182,7 +184,7 @@ def _run(run_id, user_id, store_name, llm, judge, pipeline, cancel):
         run.finished_at = datetime.utcnow()
         db.commit()
     except Exception as e:  # noqa: BLE001
-        traceback.print_exc()
+        log.exception("Evaluation run %s failed", run_id)
         db.rollback()
         run = db.get(EvalRun, run_id)
         if run:

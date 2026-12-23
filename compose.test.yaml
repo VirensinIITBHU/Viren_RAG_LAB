@@ -1,0 +1,15 @@
+# Adds a fake model provider, so the stack can be tested without API keys:
+#   docker compose -f compose.yaml -f compose.test.yaml up -d --build
+services:
+  fake-llm:
+    image: virenraglab-api:${TAG:-latest}
+    pull_policy: never
+    command: [python, -c, "import sys; sys.path.insert(0, '/tests'); import fake_llm; from http.server import ThreadingHTTPServer; ThreadingHTTPServer(('0.0.0.0', 9000), fake_llm.Handler).serve_forever()"]
+    healthcheck: { disable: true }
+    volumes: ["./tests:/tests:ro,z"]
+    networks: [back]
+  api:
+    environment:
+      GROQ_API_KEY: test-key
+      GROQ_BASE_URL: http://fake-llm:9000/groq
+      OPENROUTER_BASE_URL: http://fake-llm:9000/openrouter

@@ -15,12 +15,15 @@ Features
 """
 
 import os
+import logging
 import time
 import torch
 
 from sentence_transformers import (
     CrossEncoder
 )
+
+log = logging.getLogger("reranker")
 
 # ==================================================
 # CONFIG
@@ -66,7 +69,7 @@ def get_reranker():
 
     if _reranker is None:
 
-        print(
+        log.info(
             f"Loading reranker on {get_device()}"
         )
         _reranker = CrossEncoder(
@@ -74,7 +77,7 @@ def get_reranker():
             device=get_device(),
         )
 
-        print(
+        log.info(
             "Reranker loaded."
         )
 
@@ -116,8 +119,6 @@ def rerank(
     reranker = (
         get_reranker()
     )
-
-    print(f"Reranker device: {get_device()}")
 
 
     pairs = []

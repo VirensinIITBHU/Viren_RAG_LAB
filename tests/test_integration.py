@@ -184,6 +184,18 @@ def test_chunk_browser(client, collection):
     assert client.get("/collections/papers/documents/nope.pdf/chunks", headers=ALICE).status_code == 404
 
 
+def test_embedding_map(client, collection):
+    r = client.get("/collections/papers/map", headers=ALICE)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] == len(body["points"]) > 0 and 0 < body["variance"] <= 1
+    assert all(len(p["xyz"]) == 3 and max(map(abs, p["xyz"])) <= 1 for p in body["points"])
+    one = body["points"][-1]["chunk_id"]
+    sampled = client.get("/collections/papers/map", params={"limit": 10, "include": [one]}, headers=ALICE).json()
+    assert one in {p["chunk_id"] for p in sampled["points"]}
+    assert client.get("/collections/papers/map", headers=BOB).status_code == 404
+
+
 # ==================================================
 # EVALUATION LAB
 # ==================================================

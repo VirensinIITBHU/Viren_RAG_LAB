@@ -1,336 +1,101 @@
-#  VirenRAGLab — The Observable Hybrid RAG Simulator
+# VirenRAGLab
 
-<div align="center">
+<img src="./assets/VirenRAGLabLOGO.png" alt="" width="120" align="right"/>
 
-<img src="./assets/VirenRAGLabLOGO.png" alt="VirenRAGLab Logo" width="220"/>
+Ask questions about your PDFs, get answers that cite the exact passages they come from, and see how each answer was found: what every search step returned, how long it took, what it cost, and the prompt the model received.
 
-### Experiment • Evaluate • Enrich
+![A chat with cited passages](./assets/chat.png)
 
-**An end-to-end Hybrid RAG platform for document intelligence, retrieval experimentation, and observability.**
+![The map: every passage as a point, with the ones behind the answer marked](./assets/map.png)
 
-[Features](#-features) •
-[Architecture](#-architecture) •
-[Tech Stack](#-tech-stack) •
-[Quick Start](#-quick-start) •
-[Roadmap](#-roadmap)
+## What it does
 
-</div>
-
----
-
-## Overview
-
-VirenRAGLab is a production-inspired Retrieval-Augmented Generation (RAG) platform designed with two goals:
-
-### For End Users
-
-* Chat with large PDF collections using grounded answers.
-* Every response is backed by source citations.
-* Collection-based document management.
-* Fast retrieval over thousands of chunks.
-
-### For AI Engineers
-
-* Compare Dense, Sparse, and Hybrid Retrieval pipelines.
-* Observe routing decisions and retrieval latency.
-* Experiment with chunking, reranking, and fusion strategies.
-* Understand how retrieval quality impacts generation quality.
-
----
-
-## Key Features
-
-### Intelligent Query Routing
-
-* Two-tier routing architecture.
-* Rule-based O(1) router for greetings and simple intents.
-* LLM-based classifier for complex retrieval decisions.
-* Query rewriting for follow-up conversations.
-
-### Hybrid Retrieval Pipeline
-
-* Dense Retrieval using Qdrant Vector Search.
-* Sparse Retrieval using BM25.
-* Reciprocal Rank Fusion (RRF).
-* Cross-Encoder reranking for precision.
-
-### Observable RAG System
-
-* Dense retrieval latency tracking.
-* Sparse retrieval latency tracking.
-* Fusion and reranking metrics.
-* End-to-end pipeline observability.
-
-### Scalable Ingestion
-
-* Streaming PDF ingestion.
-* Six chunking strategies (recursive, fixed tokens, sentence, paragraph, semantic, page), sized in embedding-model tokens.
-* Metadata-aware storage.
-* Optimized memory usage for large corpora.
-
----
-
-## Built for AI Engineers
-
-### Plug-and-play models
-
-* Pick **Groq** or **OpenRouter** and any model, and bring your own API key.
-* Your key stays in your browser and is sent only with model requests (`X-LLM-Api-Key`). It is never stored, logged or written into traces.
-* Without a key, the server's shared Groq key is used, limited to `SERVER_MODELS`.
-* **Estimated cost per answer**:
-  * OpenRouter: live catalog prices;
-  * Groq: a price table;
-  * or your own price override.
-* A **Usage & cost** dashboard groups spend by model, day and activity.
-
-### Modular pipeline
-
-* Switch each stage on or off: query router, follow-up rewrite, **BM25**, **dense search**, **RRF fusion** (off means the two lists are interleaved) and the **cross-encoder reranker**.
-* Presets: Fast, Balanced, Deep, BM25 only, Dense only, No rerank.
-
-### Full pipeline traces
-
-Every answer saves a trace. It records:
-* the router decision and the rewritten query;
-* the candidates at every stage, with scores and ranks (the BM25/dense ranks behind each RRF score, and the rank movement after reranking);
-* which chunks reached the LLM;
-* the exact prompt;
-* every model call, with tokens, cost, latency and time to first token.
-
-You can inspect it in the **Trace** tab, reload it later, or export it as JSON.
-
-### Evaluation lab
-
-* **Build test sets:** write questions by hand, import CSV/JSON, or **generate questions from your documents**. Generated questions record their source chunk as ground truth.
-* **Run them** against any pipeline and model in the background.
-* **Retrieval metrics:** Hit@k, MRR and Recall@k, at chunk and document level.
-* **LLM-judge metrics:** faithfulness, relevance and correctness.
-* **Other metrics:** citation validity, p50/p95 latency, tokens and cost.
-* **Compare two runs** side by side.
-
-### Quality of life
-
-* 👍/👎 feedback on answers, with an optional note.
-* A chunk browser for every document.
-* A model chip on every answer.
-
-### Chunking lab (upload → Advanced options)
-
-* Choose a **chunking strategy**: recursive, fixed tokens, sentence, paragraph, semantic (splits where the topic shifts) or page, with chunk size, overlap, minimum chunk size and a semantic breakpoint percentile.
-* **Preview before indexing:** chunk count, token-length stats (mean, median, p95, min/max) and a histogram against the 512-token embedding limit, share of chunks over the limit, tiny chunks, clean sentence starts/ends, coverage, duplication from overlap, context tokens per answer, index size and chunking time.
-* **Semantic quality metrics** (optional): neighbour similarity, cohesion, and an embedding-time estimate.
-* **Compare all six strategies** on the same documents in one table, and pick one with a click.
-* Every document records how it was chunked; the Library and chunk browser show it.
-
----
-
-## Architecture
+- **Hybrid retrieval.** BM25 and dense search, merged with reciprocal rank fusion and re-scored by a cross-encoder. Every step can be switched off or tuned.
+- **Traces.** Each answer keeps its candidates and ranks per step, timings, model calls, tokens, cost and prompt. Export as JSON.
+- **Map.** A collection's embeddings in 3D (three.js), with the passages behind the selected answer marked.
+- **Chunking lab.** Six strategies. Preview and compare them on your own PDFs before indexing.
+- **Evaluation.** Write, import or generate test questions, run them against any settings and model, and compare runs on hit rate, MRR, faithfulness, relevance, correctness, time and cost.
+- **Your own key.** Any Groq or OpenRouter model. The key stays in the browser; the server never stores or logs it.
+- **Accounts.** Supabase login with guest access. People only see their own collections.
 
 ![Architecture](./assets/arch.png)
 
-### Demo Pics
-![Demo Images](./assets/demo_img1.png)
-![Demo Images](./assets/demo_img2.png)
-![Demo Images](./assets/demo_img3.png)
+## Run it with Docker
 
-
-
-### Retrieval Flow
-
-PDF Upload
-↓
-Parsing & Chunking
-↓
-Embedding Generation
-↓
-Qdrant Vector Storage
-↓
-Query Routing
-↓
-Dense + Sparse Retrieval
-↓
-RRF Fusion
-↓
-Cross-Encoder Reranking
-↓
-Grounded LLM Generation
-↓
-Answer + Citations + Metrics
-
----
-
-## Tech Stack
-
-| Layer        | Technologies                        |
-| ------------ | ----------------------------------- |
-| Frontend     | HTML, CSS, JavaScript               |
-| Backend      | FastAPI, Python                     |
-| Database     | SQLite                              |
-| Vector Store | Qdrant                              |
-| Parsing      | PyMuPDF                             |
-| Chunking     | LangChain Recursive Splitter        |
-| Embeddings   | BAAI/bge-small-en-v1.5              |
-| Reranker     | BAAI/bge-reranker-base              |
-| Retrieval    | BM25 + Dense Search                 |
-| LLM          | Llama 3.3 70B Instruct (OpenRouter) |
-
----
-
-## Project Structure
-
-```text
-virenraglab/
-│
-├── assets/
-├── frontend/
-├── user_uploads/
-├── local_qdrant_db/
-│
-├── app.py
-├── upload.py
-├── ingest.py
-├── embed.py
-├── retrieve.py
-├── retrieve_bm25.py
-├── retrieve_reranked_hybrid.py
-├── reranker.py
-├── router.py
-├── generate.py
-├── database.py
-│
-├── requirements.txt
-└── .env
-```
-
----
-
-## Quick Start
-
-### Clone Repository
+Needs Docker with Compose, about 4 GB of memory and 6 GB of disk. The models are baked into the image.
 
 ```bash
-git clone https://github.com/VirensinIITBHU/virenraglab.git
-
-cd virenraglab
+cp .env.example .env    # set the two passwords; for local use also AUTH_DISABLED=1
+docker compose up -d --build
 ```
 
-### Create Virtual Environment
+Open http://localhost:3000. Without `GROQ_API_KEY` in `.env`, choose a model and paste your own key in the app.
+
+| Service  | What it is | Reachable from outside |
+| -------- | ---------- | ---------------------- |
+| `web`    | Next.js app; forwards `/api` to the backend | localhost only, port `WEB_PORT` |
+| `api`    | FastAPI, embeddings and reranker on CPU | no |
+| `db`     | Postgres: accounts' collections, chats, traces | no |
+| `qdrant` | Vectors | no |
+
+### On a server
+
+1. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, leave `AUTH_DISABLED` out, and set `APP_URL` to the public address.
+2. In Supabase, under Authentication > URL Configuration, allow `https://<your site>/login` as a redirect URL.
+3. Put a TLS proxy (Caddy, nginx, Traefik) in front of the `web` port. Turn response buffering off, or answers arrive all at once, and allow request bodies of 1 GB.
+4. Back up the `db-data` and `qdrant-data` volumes together.
+
+Run one `api` container: rate limits, the BM25 cache and running evaluations live in its memory. `GET /health` says the process is up; `GET /ready` also checks the models, Postgres and Qdrant.
+
+## The hosted version
+
+- **Backend:** a Hugging Face Space with the Gradio SDK, which ZeroGPU hardware requires. The Space installs `requirements.txt` and has its own `app.py`, where `gr.Server` replaces `FastAPI`. When copying backend files there, include the modules `logs.py` and `limits.py`, and keep that entry point.
+- **Frontend:** Vercel, with `frontend` as the root directory. It works without variables: it calls the Space directly, because Vercel limits upload size. `PUBLIC_API_URL`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` override the defaults in `frontend/lib/server-config.ts`. The Space's `ALLOWED_ORIGINS` must include the site's address.
+
+The Docker image installs `requirements.lock`, generated from `requirements-docker.txt`, and doesn't use `requirements.txt`.
+
+## Develop
 
 ```bash
-python -m venv .venv
-
-source .venv/bin/activate
-```
-
-Windows:
-
-```bash
-.venv\Scripts\activate
-```
-
-### Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### Configure Environment Variables
-
-```env
-# Shared LLM key (users can also bring their own Groq/OpenRouter key in the UI)
-GROQ_API_KEY=your_groq_key
-
-# Models the shared key may be used with (comma-separated)
-SERVER_MODELS=openai/gpt-oss-120b
-
-QDRANT_URL=your_qdrant_url
-
-QDRANT_API_KEY=your_qdrant_api_key
-
-# App database (Supabase Postgres: Connect > Session pooler). Without it, a
-# local SQLite file is used, which a Hugging Face Space wipes on restart.
-DATABASE_URL=postgresql://...
-
-# Login (Supabase Auth). Every API call except /health needs a logged-in user.
-SUPABASE_URL=https://<project-ref>.supabase.co
-
-# Only for local development: skip login and act as one "local-dev" user.
-# AUTH_DISABLED=1
-```
-
-Each user only sees their own collections and chats. Vectors for a user's
-collection are stored in a Qdrant collection named `u_<user id>__<name>`.
-
-### Run Backend
-
-```bash
-uvicorn app:app --reload
-```
-
-### Run Tests
-
-```bash
+# Backend: http://localhost:8000. Uses SQLite and a local Qdrant folder unless DATABASE_URL and QDRANT_URL are set.
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest tests -m "not integration"                                  # fast unit tests
-TEST_DATABASE_URL=postgresql://localhost/vrl_test pytest tests     # everything, on Postgres
+AUTH_DISABLED=1 uvicorn app:app --reload
+
+# Frontend: http://localhost:3000
+cd frontend && npm install && AUTH_DISABLED=1 npm run dev
 ```
 
-The integration tests use the real embedding and reranker models on CPU, a local Qdrant and a fake OpenAI-compatible provider. One of them scans every table to check that no API key was ever stored.
+```bash
+pytest tests -m "not integration"      # fast
+pytest tests                           # with the real models; TEST_DATABASE_URL=postgresql://… for Postgres
+cd frontend && npm run typecheck && npm run lint && npm test
 
-### Launch Frontend
-
-Open:
-
-```text
-frontend/index.html
+# The whole stack in a browser, with a fake model provider
+AUTH_DISABLED=1 docker compose -f compose.yaml -f compose.test.yaml up -d --build --wait
+cd frontend && npm run e2e
 ```
 
-Upload PDFs, create a collection, and start experimenting.
+| Path | Contents |
+| ---- | -------- |
+| `app.py`, `chat_stream.py`, `eval_api.py`, `observability.py` | API routes |
+| `pipeline.py`, `retrieve*.py`, `reranker.py`, `router.py` | Retrieval |
+| `upload.py`, `ingest.py`, `chunking.py`, `embed.py` | PDFs to vectors |
+| `llm.py`, `pricing.py`, `tracing.py`, `evals.py` | Model calls, cost, traces, scoring |
+| `frontend/app` | Pages and the `/api` proxy |
+| `frontend/components`, `frontend/lib` | Interface and state |
 
----
+**Stack:** Next.js, React, TypeScript, three.js, FastAPI, Postgres, Qdrant, PyMuPDF, bge-small-en-v1.5, bge-reranker-base.
 
-## Performance Highlights
-### RAG Evaluation
+## Results
 
 | Metric              | Score  |
 | ------------------- | ------ |
 | Retrieval Recall@10 | 91.78% |
-| Answer Similarity   | 84.52% |
+| Answer similarity   | 84.52% |
 | Faithfulness        | 82.93% |
-| Context Precision   | 53.88% |
+| Context precision   | 53.88% |
 
----
+## Next
 
-## Future Roadmap
-
-### Phase 1 — Retrieval Playground
-
-* ~~Configurable chunk sizes and overlap.~~ Done (Chunking lab).
-* ~~Multiple chunking strategies.~~ Done (Chunking lab).
-* Cache controls and benchmarking.
-
-### Phase 2 — Model Agnostic RAG
-
-* ✅ Groq and OpenRouter, bring your own key.
-* ✅ A/B retrieval testing (pipeline switches plus eval run comparison).
-* Ollama integration.
-* Embedding model comparison.
-
-### Phase 3 — Automated Evaluation
-
-* ✅ Evaluation lab with an LLM judge (faithfulness, relevance, correctness).
-* ✅ Cost-per-query tracking.
-* ✅ Retrieval analytics (Hit@k, MRR, Recall@k, per-stage traces).
-* RAGAS integration.
-
----
-
-## Why This Project?
-
-Most RAG systems operate as black boxes.
-
-VirenRAGLab exposes the entire retrieval pipeline, allowing developers to understand, benchmark, and improve retrieval quality while delivering grounded document-based answers.
-
-Built to explore the question:
-
-> "What actually happens inside a production-grade RAG system?"
+Ollama support, comparing embedding models, and RAGAS metrics.

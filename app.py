@@ -11,17 +11,25 @@ http://localhost:8000/docs
 """
 
 import json
+import logging
 import os
 import re
 import threading
+from contextlib import asynccontextmanager
+
+from logs import RequestLogMiddleware, setup_logging
+
+setup_logging()  # before the other modules log anything
 
 import httpx
 import httpcore
 from qdrant_client.http.exceptions import UnexpectedResponse
 from fastapi import FastAPI, HTTPException, Depends
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from sqlalchemy.orm import joinedload, Session
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from auth import CurrentUser, get_current_user
 from upload import router as upload_router
@@ -29,12 +37,14 @@ from chat_stream import router as chat_stream_router
 from observability import router as observability_router
 from eval_api import router as eval_router
 from eval_runner import mark_interrupted_runs
+from limits import chat_limit
 from llm import LLMError
 from schemas import ChatRequest, llm_api_key, resolve_request_llm
 from generate import generate_answer
 from retrieve import get_qdrant_client
 from retrieve_bm25 import invalidate_collection_cache
 from database import (
+    engine,
     init_db,
     get_db,
     Collection,
@@ -58,7 +68,35 @@ from database import (
 # APP & CORS
 # ==================================================
 
-app = FastAPI(title="FirstRAG", version="1.0.0")
+log = logging.getLogger("app")
+
+# Set once both models are in memory; /ready reports it.
+models_ready = threading.Event()
+
+
+def _warmup_models():
+    """Load models in the background so the first question isn't slow."""
+    try:
+        from retrieve import get_embedding_model
+        from reranker import get_reranker
+        get_embedding_model()
+        get_reranker()
+        models_ready.set()
+        log.info("Models loaded")
+    except Exception:
+        log.exception("Model warmup failed")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    mark_interrupted_runs()
+    threading.Thread(target=_warmup_models, daemon=True).start()
+    log.info("API started")
+    yield
+
+
+app = FastAPI(title="VirenRAGLab API", version="2.0.0", lifespan=lifespan)
 
 # Allowed browser origins. Override with the ALLOWED_ORIGINS env variable
 # (comma-separated) and ALLOWED_ORIGIN_REGEX, without touching code.
@@ -88,28 +126,11 @@ app.add_middleware(
     max_age=600,
 )
 
+app.add_middleware(RequestLogMiddleware)
+
 # ==================================================
-# STARTUP & ROUTERS
+# ROUTERS
 # ==================================================
-
-def _warmup_models():
-    """Load models in the background so the first question isn't slow."""
-    try:
-        from retrieve import get_embedding_model
-        from reranker import get_reranker
-        get_embedding_model()
-        get_reranker()
-        print("Models warmed up.")
-    except Exception as e:
-        print(f"Model warmup skipped: {e}")
-
-
-@app.on_event("startup")
-def startup():
-    init_db()
-    mark_interrupted_runs()
-    threading.Thread(target=_warmup_models, daemon=True).start()
-    print("FirstRAG API Started")
 
 app.include_router(upload_router, tags=["Upload"])
 app.include_router(chat_stream_router, tags=["Chat"])
@@ -122,11 +143,11 @@ app.include_router(eval_router, tags=["Evaluation"])
 
 class CreateSessionRequest(BaseModel):
     collection_name: str
-    title: str = "New Chat"
+    title: str = Field("New Chat", max_length=200)
 
 class CreateCollectionRequest(BaseModel):
-    name: str
-    description: str = ""
+    name: str = Field(..., min_length=1, max_length=64)
+    description: str = Field("", max_length=500)
 
 # ==================================================
 # UTILS & ROOT
@@ -139,11 +160,33 @@ def sanitize_collection_name(name: str) -> str:
 
 @app.get("/")
 def root():
-    return {"name": "FirstRAG", "status": "running"}
+    return {"name": "VirenRAGLab API", "status": "running"}
 
 @app.get("/health")
 def health():
+    """Liveness: the process answers."""
     return {"status": "healthy"}
+
+
+@app.get("/ready")
+def ready():
+    """Readiness: the database, Qdrant and the models can all be used."""
+    checks = {"models": models_ready.is_set()}
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        checks["database"] = True
+    except Exception:
+        log.warning("Readiness: database unavailable", exc_info=True)
+        checks["database"] = False
+    try:
+        get_qdrant_client().get_collections()
+        checks["qdrant"] = True
+    except Exception:
+        log.warning("Readiness: Qdrant unavailable", exc_info=True)
+        checks["qdrant"] = False
+    ok = all(checks.values())
+    return JSONResponse({"ready": ok, "checks": checks}, status_code=200 if ok else 503)
 
 @app.get("/me")
 def me(user: CurrentUser = Depends(get_current_user)):
@@ -272,8 +315,8 @@ def delete_collection(
         client = get_qdrant_client()
         if collection.store_name and client.collection_exists(collection.store_name):
             client.delete_collection(collection.store_name)
-    except Exception as e:
-        print(f"Qdrant delete warning: {e}")
+    except Exception:
+        log.exception("Could not delete Qdrant collection %s", collection.store_name)
 
     if collection.store_name:
         invalidate_collection_cache(collection.store_name)
@@ -351,7 +394,7 @@ def history(
 # CHAT
 # ==================================================
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[chat_limit])
 def chat(
     request: ChatRequest,
     db: Session = Depends(get_db),
@@ -393,18 +436,16 @@ def chat(
     except LLMError as e:
         raise HTTPException(status_code=e.status, detail=e.message) from None
     except (UnexpectedResponse, httpx.ConnectError, httpcore.ConnectError):
-        import traceback
-        traceback.print_exc()
+        log.exception("Vector database error")
         raise HTTPException(
             status_code=503,
             detail="The vector database is currently overloaded or unreachable. Please try again."
         ) from None
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
+    except Exception:
+        log.exception("Chat failed")
         raise HTTPException(
             status_code=500,
-            detail=f"An error occurred during generation: {str(e)}"
+            detail="Something went wrong while answering. Please try again.",
         ) from None
 
     answer = response["answer"]
@@ -441,11 +482,11 @@ def chat(
     }
 
 # ==================================================
-# SESSION ACTIONS (Add this to app.py)
+# SESSION ACTIONS
 # ==================================================
 
 class RenameSessionRequest(BaseModel):
-    title: str
+    title: str = Field(..., min_length=1, max_length=200)
 
 @app.put("/sessions/{session_id}")
 def rename_session(

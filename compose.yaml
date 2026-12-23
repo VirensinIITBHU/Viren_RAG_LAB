@@ -1,0 +1,103 @@
+# Production stack. Only the web app is published; the API, Postgres and Qdrant
+# stay on the internal network. Copy .env.example to .env first.
+name: virenraglab
+
+x-restart: &restart
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  web:
+    <<: *restart
+    build: ./frontend
+    image: virenraglab-web:${TAG:-latest}
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    environment:
+      BACKEND_URL: http://api:8000
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      AUTH_DISABLED: ${AUTH_DISABLED:-}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+    depends_on:
+      api: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp, /app/.next/cache]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    networks: [front, back]
+
+  api:
+    <<: *restart
+    build: .
+    image: virenraglab-api:${TAG:-latest}
+    environment:
+      DATABASE_URL: postgresql://virenraglab:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/virenraglab
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?Set QDRANT_API_KEY in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      SERVER_MODELS: ${SERVER_MODELS:-openai/gpt-oss-120b}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      AUTH_DISABLED: ${AUTH_DISABLED:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      ALLOWED_ORIGINS: ${APP_URL:-http://localhost:3000}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      RATE_LIMIT_CHAT: ${RATE_LIMIT_CHAT:-30}
+      RATE_LIMIT_UPLOAD: ${RATE_LIMIT_UPLOAD:-20}
+      RATE_LIMIT_EVAL: ${RATE_LIMIT_EVAL:-10}
+    depends_on:
+      db: { condition: service_healthy }
+      qdrant: { condition: service_healthy }
+    read_only: true
+    # Uploads are staged here while they are indexed (20 files x 50 MB at most).
+    volumes: [api-tmp:/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${API_MEMORY:-4g}
+    stop_grace_period: 30s
+    networks: [front, back] # front: outbound calls to the model providers
+
+  db:
+    <<: *restart
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: virenraglab
+      POSTGRES_DB: virenraglab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: [db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U virenraglab -d virenraglab]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [back]
+
+  qdrant:
+    <<: *restart
+    image: qdrant/qdrant:v1.19.2
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?Set QDRANT_API_KEY in .env}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes: [qdrant-data:/qdrant/storage]
+    healthcheck:
+      # The image has no curl or wget.
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q 200 <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [back]
+
+volumes:
+  db-data:
+  qdrant-data:
+  api-tmp:
+
+networks:
+  front:
+  back:
+    internal: true

@@ -1,0 +1,11 @@
+node_modules
+.next
+test-results
+playwright-report
+e2e
+tests
+Dockerfile
+.dockerignore
+.env*
+next-env.d.ts
+*.tsbuildinfo
