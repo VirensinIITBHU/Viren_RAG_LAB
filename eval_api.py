@@ -25,6 +25,7 @@ from database import (
     record_usage,
 )
 from eval_runner import active_runs_for, cancel_run, start_run
+from limits import eval_limit
 from evals import sample_chunks, synthesize_item
 from llm import LLMError
 from pipeline import PipelineConfig
@@ -246,7 +247,7 @@ class GenerateRequest(BaseModel):
     llm: LLMRequest | None = None
 
 
-@router.post("/sets/{set_id}/generate")
+@router.post("/sets/{set_id}/generate", dependencies=[eval_limit])
 def generate_items(
     set_id: int,
     request: GenerateRequest,
@@ -310,7 +311,7 @@ class CreateRunRequest(BaseModel):
     use_judge: bool = True
 
 
-@router.post("/runs")
+@router.post("/runs", dependencies=[eval_limit])
 def create_run(
     request: CreateRunRequest,
     db: Session = Depends(get_db),

@@ -27,6 +27,7 @@ Environment:
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -55,12 +56,14 @@ ASYMMETRIC_ALGORITHMS = ["ES256", "RS256", "EdDSA"]
 # Allow a little clock drift between Supabase and this server.
 LEEWAY_SECONDS = 30
 
+log = logging.getLogger("auth")
+
 if AUTH_DISABLED:
-    print("Auth: DISABLED (AUTH_DISABLED=1). Never use this in production.")
+    log.warning("Login is DISABLED (AUTH_DISABLED=1): everyone shares one user. Never expose this publicly.")
 elif SUPABASE_URL:
-    print(f"Auth: Supabase ({SUPABASE_URL})")
+    log.info("Auth: Supabase (%s)", SUPABASE_URL)
 else:
-    print("Auth: not configured. Set SUPABASE_URL; API calls will return 503.")
+    log.error("Auth: not configured. Set SUPABASE_URL; API calls will return 503.")
 
 
 @dataclass(frozen=True)

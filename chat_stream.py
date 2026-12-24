@@ -22,9 +22,10 @@ provider key travels in the X-LLM-Api-Key header; it is never stored.
 """
 
 import asyncio
+import contextvars
 import json
+import logging
 import threading
-import traceback
 
 import httpx
 import httpcore
@@ -45,11 +46,13 @@ from database import (
     update_session_title,
 )
 from generate import generate_answer_stream
+from limits import chat_limit
 from llm import LLMError
 from schemas import ChatRequest, llm_api_key, resolve_request_llm
 from tracing import Trace
 
 router = APIRouter()
+log = logging.getLogger("chat")
 
 
 StreamChatRequest = ChatRequest
@@ -64,7 +67,7 @@ def _friendly_error(exc: Exception) -> str:
         return exc.message
     if isinstance(exc, (UnexpectedResponse, httpx.ConnectError, httpcore.ConnectError)):
         return "The vector database is currently overloaded or unreachable. Please try again."
-    return f"An error occurred during generation: {exc}"
+    return "Something went wrong while answering. Please try again."
 
 
 def _save_answer(session_id: int, answer: str, sources: list, user_id: str, trace: Trace | None = None):
@@ -86,13 +89,13 @@ def _save_answer(session_id: int, answer: str, sources: list, user_id: str, trac
                 record_usage(db, user_id, "chat", trace.data.get("llm_calls"))
             except Exception:  # noqa: BLE001 - never lose the answer over a trace
                 db.rollback()
-                traceback.print_exc()
+                log.exception("Could not save trace")
         return message.id
     finally:
         db.close()
 
 
-@router.post("/chat/stream")
+@router.post("/chat/stream", dependencies=[chat_limit])
 def chat_stream(
     request: StreamChatRequest,
     db: Session = Depends(get_db),
@@ -161,9 +164,10 @@ def chat_stream(
                     }
                 emit(event)
         except Exception as exc:
-            print("\n" + "=" * 80 + "\nCHAT STREAM ERROR\n" + "=" * 80)
-            traceback.print_exc()
-            print("=" * 80 + "\n")
+            if isinstance(exc, LLMError):
+                log.warning("Model call failed: %s", exc.message)
+            else:
+                log.exception("Chat stream failed")
             trace.set_error(_friendly_error(exc))
             emit({"type": "error", "message": _friendly_error(exc)})
         finally:
@@ -173,7 +177,7 @@ def chat_stream(
                 try:
                     _save_answer(session_id, "".join(parts), sources, user_id, trace)
                 except Exception:
-                    traceback.print_exc()
+                    log.exception("Could not save partial answer")
             emit(DONE)
 
     async def events():
@@ -184,7 +188,9 @@ def chat_stream(
             loop.call_soon_threadsafe(queue.put_nowait, item)
 
         yield _line({"type": "start", "session_title": session_title})
-        threading.Thread(target=worker, args=(emit,), daemon=True).start()
+        # copy_context keeps the request id on the worker's log lines.
+        context = contextvars.copy_context()
+        threading.Thread(target=context.run, args=(worker, emit), daemon=True).start()
         try:
             while True:
                 item = await queue.get()

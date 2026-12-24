@@ -10,6 +10,7 @@ Hugging Face Spaces.
 """
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import pymupdf
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -29,6 +31,7 @@ from database import (
     Document,
     add_document,
     create_collection_record,
+    delete_collection_records,
     get_collection,
     get_db,
     list_document_names,
@@ -43,12 +46,41 @@ from chunking import (
     get_tokenizer,
     load_pdf,
 )
-from embed import embed_collection
+from embed import delete_documents, embed_collection
+from limits import upload_limit
 from retrieve_bm25 import invalidate_collection_cache
 
 router = APIRouter()
+log = logging.getLogger("upload")
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
+MAX_FILES = 20
+_COPY_CHUNK = 1024 * 1024
+
+
+def save_pdf(file: UploadFile, destination: Path, max_bytes: int) -> str | None:
+    """Copies an upload to disk. Returns why it was refused, or None if it's fine."""
+    size = 0
+    with open(destination, "wb") as out:
+        while block := file.file.read(_COPY_CHUNK):
+            # The PDF header may follow a little leading junk.
+            if size == 0 and b"%PDF-" not in block[:1024]:
+                return "not a PDF"
+            size += len(block)
+            if size > max_bytes:
+                return f"larger than {max_bytes // _COPY_CHUNK} MB"
+            out.write(block)
+    if size == 0:
+        return "empty file"
+    try:
+        with pymupdf.open(destination) as pdf:
+            if pdf.needs_pass:
+                return "password-protected"
+            if pdf.page_count == 0:
+                return "no pages"
+    except Exception:  # noqa: BLE001 - anything PyMuPDF can't open is unreadable
+        return "damaged or unreadable PDF"
+    return None
 
 # Guests (anonymous sign-ins) can try everything, with smaller limits so a
 # throwaway account can't fill the vector store. Creating an account lifts them.
@@ -112,7 +144,10 @@ def ingest_files(db: Session, collection, files: list[UploadFile], slots: int | 
     Returns (new_files, skipped_files, embed_result).
     """
     max_bytes = MAX_FILE_BYTES if slots is None else GUEST_MAX_FILE_BYTES
-    existing = set(list_document_names(db, collection.id))
+    if len(files) > MAX_FILES:
+        raise HTTPException(status_code=422, detail=f"Upload at most {MAX_FILES} files at a time.")
+    # Chunks are stored under the file's stem, so "a.pdf" and "a.PDF" collide.
+    taken = {Path(n).stem for n in list_document_names(db, collection.id)}
     staging = Path(tempfile.mkdtemp(prefix="vrl_upload_"))
     staged = []
     skipped = []
@@ -123,33 +158,43 @@ def ingest_files(db: Session, collection, files: list[UploadFile], slots: int | 
             if not name.lower().endswith(".pdf"):
                 skipped.append({"file": name or "(unnamed)", "reason": "not a PDF"})
                 continue
-            if name in existing or name in staged:
+            if Path(name).stem in taken:
                 skipped.append({"file": name, "reason": "already in collection"})
                 continue
             if slots is not None and len(staged) >= slots:
                 skipped.append({"file": name, "reason": "guest upload limit reached"})
                 continue
 
-            destination = staging / name
-            with open(destination, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-
-            if destination.stat().st_size > max_bytes:
-                destination.unlink()
-                skipped.append({"file": name, "reason": f"larger than {max_bytes // (1024 * 1024)} MB"})
+            # The indexer looks for *.pdf, so stage "A.PDF" as "A.pdf".
+            destination = staging / f"{Path(name).stem}.pdf"
+            problem = save_pdf(file, destination, max_bytes)
+            if problem:
+                destination.unlink(missing_ok=True)
+                skipped.append({"file": name, "reason": problem})
                 continue
 
+            taken.add(Path(name).stem)
             staged.append(name)
 
         if not staged:
             return [], skipped, {"message": "No new files uploaded"}
 
-        embed_result = embed_collection(
-            collection_name=collection.store_name,
-            pdf_directory=str(staging),
-            chunking=chunking,
-        )
-        invalidate_collection_cache(collection.store_name)
+        try:
+            embed_result = embed_collection(
+                collection_name=collection.store_name,
+                pdf_directory=str(staging),
+                chunking=chunking,
+            )
+        except Exception:
+            log.exception("Indexing failed for collection %s", collection.id)
+            # Drop whatever was indexed, or a retry would store it twice.
+            try:
+                delete_documents(collection.store_name, [Path(n).stem for n in staged])
+            except Exception:  # noqa: BLE001
+                log.exception("Could not clean up after failed indexing")
+            raise HTTPException(status_code=503, detail="Indexing failed. Nothing was added; please try again.") from None
+        finally:
+            invalidate_collection_cache(collection.store_name)
 
         per_document = embed_result.get("per_document", {})
         chunk_stats = embed_result.pop("chunk_stats", {}) or {}
@@ -171,7 +216,7 @@ def ingest_files(db: Session, collection, files: list[UploadFile], slots: int | 
         shutil.rmtree(staging, ignore_errors=True)
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[upload_limit])
 def upload_documents(
     collection_name: str = Form(...),
     files: list[UploadFile] = File(...),
@@ -192,7 +237,12 @@ def upload_documents(
     slots = guest_slots(db, user)
     collection = create_collection_record(db=db, user_id=user.id, name=collection_name)
 
-    new_files, skipped, embed_result = ingest_files(db, collection, files, slots, chunking_cfg)
+    try:
+        new_files, skipped, embed_result = ingest_files(db, collection, files, slots, chunking_cfg)
+    except HTTPException:
+        # Don't leave an empty collection that makes the retry a 409.
+        delete_collection_records(db, collection)
+        raise
 
     return {
         "status": "success",
@@ -204,7 +254,7 @@ def upload_documents(
     }
 
 
-@router.post("/collections/{collection_name}/add")
+@router.post("/collections/{collection_name}/add", dependencies=[upload_limit])
 def add_documents_to_collection(
     collection_name: str,
     files: list[UploadFile] = File(...),
@@ -256,7 +306,7 @@ def chunking_strategies(user: CurrentUser = Depends(get_current_user)):
     }
 
 
-@router.post("/chunking/preview")
+@router.post("/chunking/preview", dependencies=[upload_limit])
 def chunking_preview(
     files: list[UploadFile] = File(...),
     configs: str = Form(...),
@@ -289,9 +339,7 @@ def chunking_preview(
         for f in pdfs:
             name = safe_filename(f.filename)
             path = staging / name
-            with open(path, "wb") as buffer:
-                shutil.copyfileobj(f.file, buffer)
-            if path.stat().st_size > MAX_FILE_BYTES:
+            if save_pdf(f, path, MAX_FILE_BYTES):
                 continue
             try:
                 doc = load_pdf(path)

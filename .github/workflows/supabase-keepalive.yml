@@ -7,24 +7,18 @@ on:
     - cron: "17 3 * * *"   # daily, 03:17 UTC (08:47 IST)
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: frontend/config.js
-          sparse-checkout-cone-mode: false
       - name: Ping the keepalive function
         env:
-          # Optional override; otherwise the public key from frontend/config.js is used.
-          KEY_OVERRIDE: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          # Both values are public: the browser app uses the same ones
+          # (frontend/lib/server-config.ts). The secret is an optional override.
+          URL: https://tdagtysmmjdxbnmazgsi.supabase.co
+          KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_CkmjcC4Nx5jDw1wPNHqIqQ_c_BOGnwt' }}
         run: |
-          URL=$(grep -oE 'SUPABASE_URL: *"[^"]+"' frontend/config.js | sed -E 's/.*"([^"]+)"/\1/')
-          KEY=${KEY_OVERRIDE:-$(grep -oE 'SUPABASE_PUBLISHABLE_KEY: *"[^"]+"' frontend/config.js | sed -E 's/.*"([^"]+)"/\1/')}
           curl -fsS -X POST "$URL/rest/v1/rpc/keepalive" \
             -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'
-          echo

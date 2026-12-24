@@ -11,6 +11,7 @@ Local development: without DATABASE_URL, a SQLite file is used.
 """
 
 import json
+import logging
 import os
 import re
 from datetime import datetime
@@ -39,6 +40,8 @@ from sqlalchemy.orm import (
 
 load_dotenv()
 
+log = logging.getLogger("database")
+
 # --------------------------------------------------
 # CONFIG
 # --------------------------------------------------
@@ -64,7 +67,7 @@ if IS_SQLITE:
         echo=False,
         connect_args={"check_same_thread": False},
     )
-    print("Database: SQLite (local file, not persistent on Spaces)")
+    log.warning("Using a local SQLite file. Set DATABASE_URL to use Postgres.")
 else:
     engine = create_engine(
         DATABASE_URL,
@@ -75,7 +78,7 @@ else:
         pool_size=5,
         max_overflow=5,
     )
-    print("Database: Postgres")
+    log.info("Using Postgres")
 
 SessionLocal = sessionmaker(
     bind=engine,
@@ -341,10 +344,10 @@ def _upgrade_legacy_schema():
         if "user_id" not in columns:
             conn.execute(text("ALTER TABLE collections ADD COLUMN user_id VARCHAR"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_collections_user_id ON collections (user_id)"))
-            print("Database: added collections.user_id")
+            log.info("Added collections.user_id")
         if "store_name" not in columns:
             conn.execute(text("ALTER TABLE collections ADD COLUMN store_name VARCHAR"))
-            print("Database: added collections.store_name")
+            log.info("Added collections.store_name")
         # Collection names used to be unique across the whole app. Replace
         # that with uniqueness per user.
         conn.execute(text("DROP INDEX IF EXISTS ix_collections_name"))
@@ -362,7 +365,7 @@ def _upgrade_legacy_schema():
 def init_db():
     _upgrade_legacy_schema()
     Base.metadata.create_all(bind=engine)
-    print("Database initialized.")
+    log.info("Schema ready")
 
 # --------------------------------------------------
 # COLLECTION HELPERS
